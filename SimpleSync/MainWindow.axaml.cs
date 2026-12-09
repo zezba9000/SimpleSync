@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = _model;
+        Title += " v1.0.0";
     }
 
     protected override async void OnOpened(EventArgs e)
