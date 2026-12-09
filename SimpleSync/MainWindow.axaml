@@ -151,6 +151,9 @@
                                 </Grid>
                                 <TextBlock Classes="label" Text="Last successful sync" Margin="0,8,0,0"/>
                                 <TextBlock Text="{Binding LastSync}"/>
+                                <CheckBox Content="Auto-sync" IsChecked="{Binding AutoSyncEnabled, Mode=OneWay}"
+                                          IsEnabled="{Binding CanSetAutoSync}" Click="AutoSyncClicked"
+                                          ToolTip.Tip="Watch shared folders for changes. Switching this on or off affects everyone in this session."/>
                                 <WrapPanel Margin="0,8,0,0">
                                     <Button Classes="accent" Content="Sync now" Click="SyncClicked" IsEnabled="{Binding CanSync}" Margin="0,0,8,4"/>
                                     <Button Content="Stop session" Click="StopClicked" IsEnabled="{Binding CanStop}" Margin="0,0,0,4"

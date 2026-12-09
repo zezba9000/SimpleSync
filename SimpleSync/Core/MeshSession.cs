@@ -10,7 +10,7 @@ using SimpleSync.Networking;
 
 namespace SimpleSync.Core;
 
-internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileStream folderLock, Action<MeshSettings> saved, Action changed)
+internal sealed partial class MeshSession(MeshSettings settings, MeshStore store, FileStream folderLock, Action<MeshSettings> saved, Action changed)
     : IAsyncDisposable
 {
     private readonly ConnectionManager _connections = new();
@@ -45,12 +45,18 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
         saved(value);
     }
 
-    private Packet Hello(string name) => new(Packet.Hello) { MeshId = Settings.MeshId, ReplicaId = Settings.ReplicaId, Name = name };
+    private Packet Hello(string name) => new(Packet.Hello)
+        { MeshId = Settings.MeshId, ReplicaId = Settings.ReplicaId, Name = name, SupportsAutoSync = true };
 
     public async Task StartAsync(IPEndPoint? remote)
     {
+        _watch = new AutoSyncWatcher(Settings.Folder, AutoReconcileAsync, WatchFailedAsync, Report);
         _connections.Changed += changed;
-        _connections.Failed += message => { if (remote != null) _busy = false; Report(message); };
+        _connections.Failed += message =>
+        {
+            if (remote != null) { _busy = false; _watch.Set(false, _revision); }
+            Report(message);
+        };
         if (remote != null)
         {
             (Packet welcome, Peer host) = await _connections.DialAsync(remote, Hello(Environment.MachineName)).ConfigureAwait(false);
@@ -84,6 +90,7 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
         }
         await SaveAsync(Settings with { Port = port }, _stop.Token).ConfigureAwait(false);
         Report(status);
+        _connections.ClientJoinedAsync = ClientJoinedAsync;
         _connections.StartAccepting(Hello(Settings.Name), HandleClientAsync);
         if (Settings.Discovery) _announcements = AnnounceAsync(port);
     }
@@ -101,12 +108,12 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
     public async Task SyncAsync()
     {
         if (_host == null) { await RunRoundAsync().ConfigureAwait(false); return; }
-        await _host.Link.CallAsync(new Packet("sync"), _stop.Token).ConfigureAwait(false);
+        await ClientCommandAsync(new Packet("sync")).ConfigureAwait(false);
     }
 
     private Task HandleClientAsync(Peer peer, Packet msg, Stream stream, CancellationToken ct)
     {
-        if (msg.Type != "sync") throw new InvalidDataException("A client may only request synchronization.");
+        if (msg.Type != "sync") return HandleAutoRequestAsync(peer, msg, ct);
         // The socket reader must remain available for replies to our own requests.
         // Take the gate synchronously so repeated requests don't queue more rounds.
         if (!_round.Wait(0)) return peer.Link.SendAsync(new Packet("error") { Message = "A sync is already running." }, ct);
@@ -140,6 +147,8 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
         Peer[] clients = _connections.Peers;
         if (clients.Length == 0) throw new InvalidOperationException("Connect a peer before syncing.");
         _busy = true;
+        bool committed = false;
+        _watch.BeginRound();
         try
         {
             Report("Collecting file inventories…");
@@ -196,6 +205,7 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
             var commit = new Packet("commit");
             foreach (Peer peer in clients) await peer.Link.CallAsync(commit, ct).ConfigureAwait(false);
             await SaveCheckpointAsync(checkpoint, ct).ConfigureAwait(false);
+            committed = true;
             Report($"Synced {clients.Length + 1} folders. {plan.Count} changed path(s).");
             Trace.TraceInformation("mesh.sync.complete mesh={0} changed={1}", Settings.MeshId, plan.Count);
         }
@@ -210,7 +220,7 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
             }
             throw;
         }
-        finally { _busy = false; changed(); }
+        finally { _watch.EndRound(committed); _busy = false; changed(); }
     }
 
     private async Task HandleHostAsync(Peer host, Packet request, Stream stream, CancellationToken ct)
@@ -220,6 +230,9 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
         {
             // Return the local failure before dropping a possibly incomplete stream.
             await host.Link.SendAsync(new Packet("error") { Message = $"{Environment.MachineName}: {ex.Message}" }, ct).ConfigureAwait(false);
+            // These requests have no raw body. A writer may still have the file
+            // open or change it mid-round; keep the link usable for the retry.
+            if ((request.Type is "scan" or "finish" or "delete") && ex is (IOException or UnauthorizedAccessException)) return;
             throw;
         }
     }
@@ -229,17 +242,24 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
     private async Task ServeHostAsync(Peer host, Packet request, Stream stream, CancellationToken ct)
     {
         PeerLink link = host.Link;
+        if (request.Type == "auto-state")
+        {
+            await ApplyHostStateAsync(host, request, ct).ConfigureAwait(false);
+            return;
+        }
         if (request.Type == "abort")
         {
             _clientInventory = null;
             _prepared = null;
             _busy = false;
+            _watch.EndRound(committed: false);
             Report("Sync incomplete. Ready to retry.");
             return;
         }
         if (request.Type == "scan")
         {
             _busy = true;
+            _watch.BeginRound();
             _prepared = null;
             Report("Collecting inventory for the host…");
             Inventory inventory = await ScanAsync(ct).ConfigureAwait(false);
@@ -278,6 +298,7 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
             _clientInventory = null;
             _prepared = null;
             _busy = false;
+            _watch.EndRound(committed: true);
             Report("Sync complete.");
         }
         else throw new InvalidDataException("Unknown sync command.");
@@ -286,9 +307,11 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
 
     private async Task VerifyFilesAsync(Dictionary<string, FileEntry> expected, CancellationToken ct)
     {
+        long sequence = _watch.LocalSequence;
         FileEntry[] actual = await _files.ScanAsync(ct).ConfigureAwait(false);
         if (actual.Length != expected.Count || actual.Any(f => expected.GetValueOrDefault(f.Path) != f))
             throw new IOException("Folder changed during sync; retry with a fresh inventory.");
+        _watch.VerifiedThrough(sequence);
     }
 
     private Task SaveCheckpointAsync(Inventory checkpoint, CancellationToken ct) => SaveAsync(Settings with
@@ -304,8 +327,12 @@ internal sealed class MeshSession(MeshSettings settings, MeshStore store, FileSt
         _host?.Link.Close();
         try
         {
-            await _connections.DisposeAsync().ConfigureAwait(false);
-            await _round.WaitAsync().ConfigureAwait(false);
+            try { await _connections.DisposeAsync().ConfigureAwait(false); }
+            finally
+            {
+                await _watch.DisposeAsync().ConfigureAwait(false);
+                await _round.WaitAsync().ConfigureAwait(false);
+            }
             if (_announcements != null) await _announcements.ConfigureAwait(false);
         }
         finally

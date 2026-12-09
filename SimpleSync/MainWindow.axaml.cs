@@ -63,6 +63,15 @@ public partial class MainWindow : Window
     private async void StopClicked(object? sender, RoutedEventArgs e) => await _model.StopAsync();
     private async void SyncClicked(object? sender, RoutedEventArgs e) => await _model.SyncAsync();
 
+    private async void AutoSyncClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox box || box.IsChecked is not bool enabled) return;
+        // Click has already toggled the box. Show only the manager-confirmed value,
+        // even if the request fails without a state change.
+        box.SetCurrentValue(CheckBox.IsCheckedProperty, _model.AutoSyncEnabled);
+        await _model.SetAutoSyncAsync(enabled);
+    }
+
     private async void CopyClicked(object? sender, RoutedEventArgs e)
     {
         if (!_model.CanCopy) return;

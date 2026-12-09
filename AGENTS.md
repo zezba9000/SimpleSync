@@ -7,6 +7,7 @@ SimpleSync is a cross-platform peer-to-peer file synchronization application. It
 - **Any replica can host.** Host and client describe the current TCP session, not permanent ownership. One participant listens and coordinates that session; the others connect to it. The original host need not be online.
 - **Every replica** selects its own local folder. A new folder can create a mesh or join one via LAN discovery or IP:Port. A saved folder can host the same mesh or join a different coordinator for it.
 - Once connected, any participant can trigger a full mesh sync.
+- **Auto-sync** is a shared session switch, initially off and never persisted. Any participant can request an explicit on/off value; the current coordinator serializes changes, broadcasts the value, and sends it to newly joined peers.
 - Sync uses **newer-file-wins** for live files. Each participant persists the same successful UTC checkpoint and manifest. When checkpoints differ, reconciliation uses the latest available history, regardless of which device is hosting.
 
 **Target platforms:** Windows, macOS, Linux  
@@ -59,6 +60,7 @@ A logical mesh has a stable mesh ID; its replica on each machine is tied to a lo
 | `DiscoveryService`     | UDP broadcast on local network for automatic host discovery. |
 | `ConnectionManager`    | Host TCP listener + client outbound connections. Handles NAT-mapped ports. |
 | `SyncEngine` / `MeshSession` | Plan from all replica inventories and checkpoints; coordinate transfers, verification, and checkpoint persistence on every participant. |
+| `AutoSyncWatcher` | While Auto-sync is on, watch the local mesh recursively using OS file notifications. Coalesce bursts into hints for the coordinator, which runs the same serialized full sync as the manual button. No idle polling. |
 | `NATUtils`             | Provided library for opening router ports (UPnP or equivalent). |
 | `MeshSettings`         | Persisted per-mesh data: last sync UTC, known peers, NAT enabled flag, etc. |
 
@@ -107,6 +109,7 @@ Location of settings files is platform-appropriate (e.g. `%AppData%/SimpleSync` 
 ## Settings
 
 - **Enable NAT** toggle → calls into `NATUtils` when a mesh is started as host.
+- **Auto-sync** checkbox in the active session → catch up on enable/join, then sync on change. Disabling drops queued work and lets an in-flight round finish. Keep events during a round unless successful verification covers them; a watcher overflow needs reconciliation.
 - **IP:Port** read-only field (copyable) shown when hosting.
 - Other common settings (listen port, discovery enabled, etc.) can live here.
 
@@ -143,7 +146,6 @@ Recommended high-level views:
 
 - Conflict policy is currently pure timestamp-based. Consider later adding manual conflict resolution UI if needed.
 - Large file transfers should be chunked with progress reporting.
-- Optional file-system watcher for near-real-time sync (currently described as manual Sync button).
 - Authentication / encryption of the TCP channel is not specified in the initial design — flag if adding remote internet peers is a priority.
 
 ## Agent Guidance

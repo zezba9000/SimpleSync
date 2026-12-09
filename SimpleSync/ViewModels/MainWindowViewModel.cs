@@ -24,7 +24,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private Task _listener = Task.CompletedTask;
     private Task? _disposal;
     private int _refreshQueued;
-    private bool _started, _loaded, _working, _syncing, _requestingSync, _closing;
+    private bool _started, _loaded, _working, _syncing, _requestingSync, _settingAutoSync, _closing;
     private string _port = "45830", _joinEndpoint = "";
     private string _managerStatus = "Loading saved meshes…";
     private string? _notice, _activity, _disconnectHandled;
@@ -37,6 +37,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public bool EnableNat { get; set; }
     public bool Announce { get; set; } = true;
     public bool IsActive { get; private set; }
+    public bool AutoSyncEnabled { get; private set; }
     public string ActiveName { get; private set; } = "";
     public string ActiveFolder { get; private set; } = "";
     public string ActiveRole { get; private set; } = "";
@@ -57,6 +58,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public bool CanJoinSaved => CanJoin && SelectedSaved is not null;
     public bool CanStop => _loaded && !_closing && !_working && IsActive;
     public bool CanSync => CanStop && !IsWorking && !NoPeers;
+    public bool CanSetAutoSync => CanStop && !_settingAutoSync && _manager.CanSetAutoSync;
     public bool InvalidPort => !TryPort(Port, out _);
     public bool InvalidEndpoint => !string.IsNullOrWhiteSpace(JoinEndpoint) && !HasEndpoint(JoinEndpoint);
 
@@ -177,6 +179,23 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     }
 
     public Task StopAsync() => CanStop ? RunAsync(_manager.StopAsync, "Stopping mesh…") : Task.CompletedTask;
+
+    public async Task SetAutoSyncAsync(bool enabled)
+    {
+        if (!CanSetAutoSync) return;
+        _settingAutoSync = true;
+        _notice = null;
+        Notify(nameof(CanSetAutoSync));
+        Notify(nameof(Status));
+        try { await _manager.SetAutoSyncAsync(enabled); }
+        catch (Exception ex) { if (!_closing && !_working && IsActive) ShowError(ex.GetBaseException().Message); }
+        finally
+        {
+            _settingAutoSync = false;
+            if (!_closing) RefreshManager();
+        }
+    }
+
     public async Task SyncAsync()
     {
         if (!CanSync) return;
@@ -232,6 +251,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     {
         var active = _manager.Active;
         IsActive = active is not null;
+        AutoSyncEnabled = IsActive && _manager.AutoSyncEnabled;
         ActiveName = active?.Name ?? "";
         ActiveFolder = active?.Folder ?? "";
         ActiveRole = active?.HostEndpoint is null ? "HOSTING THIS SESSION" : "JOINED THIS SESSION";
@@ -265,6 +285,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
             SelectedSaved = SavedMeshes.FirstOrDefault(x => x.Detail == active.Folder);
 
         Notify(nameof(IsActive));
+        Notify(nameof(AutoSyncEnabled));
         Notify(nameof(ActiveName));
         Notify(nameof(ActiveFolder));
         Notify(nameof(ActiveRole));
@@ -366,6 +387,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         Notify(nameof(CanCopy));
         Notify(nameof(CanStop));
         Notify(nameof(CanSync));
+        Notify(nameof(CanSetAutoSync));
     }
 
     private void Notify([CallerMemberName] string? name = null)

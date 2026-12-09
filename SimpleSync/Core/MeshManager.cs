@@ -24,6 +24,8 @@ public sealed class MeshManager : IAsyncDisposable
     public string? Endpoint => _session?.Endpoint;
     public IReadOnlyList<string> Peers => _session?.Peers ?? [];
     public bool IsBusy => _session?.IsBusy ?? false;
+    public bool AutoSyncEnabled => _session?.AutoSyncEnabled ?? false;
+    public bool CanSetAutoSync => _session?.CanSetAutoSync ?? false;
     public string Status => _session?.Status ?? "Choose a folder to host or join a mesh.";
 
     public async Task LoadAsync()
@@ -126,6 +128,8 @@ public sealed class MeshManager : IAsyncDisposable
     private void Notify() => Changed?.Invoke();
 
     public Task SyncAsync() => (_session ?? throw new InvalidOperationException("Open a mesh first.")).SyncAsync();
+    public Task SetAutoSyncAsync(bool enabled) =>
+        (_session ?? throw new InvalidOperationException("Open a mesh first.")).SetAutoSyncAsync(enabled);
 
     public async Task StopAsync()
     {

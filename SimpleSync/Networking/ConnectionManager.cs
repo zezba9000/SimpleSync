@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace SimpleSync.Networking;
 
-internal sealed record Peer(Guid Id, string Name, PeerLink Link)
+internal sealed record Peer(Guid Id, string Name, PeerLink Link, bool SupportsAutoSync)
 {
     public string Label => $"{Name} ({Link.Address})";
 }
@@ -25,6 +25,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
     private Task? _accept;
     public event Action? Changed;
     public event Action<string>? Failed;
+    public Func<Peer, CancellationToken, Task>? ClientJoinedAsync { get; set; }
     public Peer[] Peers { get { lock (_gate) return [.. _peers.Values.OrderBy(p => p.Id)]; } }
     public int Port => ((IPEndPoint)_listener!.LocalEndpoint).Port;
 
@@ -70,7 +71,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
                     timeout.Token).ConfigureAwait(false);
                 return;
             }
-            var peer = new Peer(hello.ReplicaId, hello.Name!, link);
+            var peer = new Peer(hello.ReplicaId, hello.Name!, link, hello.SupportsAutoSync);
             if (peer.Id == welcome.ReplicaId) throw new InvalidDataException("Cannot connect a replica to itself.");
             await link.SendAsync(welcome, timeout.Token).ConfigureAwait(false);
             // Only admit the client to a round after its folder association was persisted.
@@ -100,7 +101,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
             ValidateHello(reply);
             if (reply.MeshId == Guid.Empty || hello.MeshId != Guid.Empty && hello.MeshId != reply.MeshId)
                 throw new InvalidDataException("Host mesh ID does not match the saved mesh.");
-            return (reply, new Peer(reply.ReplicaId, reply.Name!, link));
+            return (reply, new Peer(reply.ReplicaId, reply.Name!, link, reply.SupportsAutoSync));
         }
         catch { socket.Dispose(); throw; }
     }
@@ -133,6 +134,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
             using var registration = _stop.Token.Register(peer.Link.Close);
             Trace.TraceInformation("mesh.connect peer={0}", peer.Label);
             Changed?.Invoke();
+            if (ClientJoinedAsync != null) await ClientJoinedAsync(peer, _stop.Token).ConfigureAwait(false);
             await peer.Link.RunAsync((msg, stream, ct) => handle(peer, msg, stream, ct)).ConfigureAwait(false);
         }
         catch (Exception ex)

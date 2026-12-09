@@ -18,6 +18,10 @@ internal sealed record Packet(string Type)
     public string? Name { get; init; }
     public Guid MeshId { get; init; }
     public Guid ReplicaId { get; init; }
+    // Optional capabilities keep manual sync interoperable with earlier v1 peers.
+    public bool SupportsAutoSync { get; init; }
+    public bool? AutoSync { get; init; }
+    public long Revision { get; init; }
     public FileEntry? File { get; init; }
     public Inventory? Inventory { get; init; }
     public string? Message { get; init; }

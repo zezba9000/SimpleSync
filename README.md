@@ -18,6 +18,12 @@ dotnet test SimpleSync.slnx
 
 To remove a mesh from this device, stop the session, select it under **Saved meshes**, then choose **Delete mesh…** and confirm. This removes its local settings and sync history, not the folder, its files, or the mesh on other devices.
 
+### Auto-sync
+
+Check **Auto-sync** in the current mesh to enable it for the whole session. Any connected device can switch it on or off; a device joining an existing session inherits its setting. Starting a new host session always starts with Auto-sync off, even for a saved mesh.
+
+Enabling Auto-sync or joining an enabled session triggers a catch-up sync when there are peers. After that, each device watches its shared folder and subfolders using operating-system notifications. Creates, edits, renames, and deletions are grouped into sync rounds; there is no periodic scan while idle. Turning Auto-sync off stops the watchers and pending automatic work without interrupting an active transfer. **Sync now** still works either way. Devices running an older version can participate in sync rounds but cannot report their own changes automatically.
+
 ## Publish a desktop build
 
 Run `.\build.bat` on Windows or `./build.sh` on macOS/Linux. With no argument, either script publishes all six self-contained Release builds under `artifacts/publish/<runtime-id>/`. The target machine doesn't need a separate .NET runtime.
