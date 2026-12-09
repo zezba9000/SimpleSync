@@ -24,7 +24,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private Task _listener = Task.CompletedTask;
     private Task? _disposal;
     private int _refreshQueued;
-    private bool _started, _loaded, _working, _syncing, _requestingSync, _settingAutoSync, _closing;
+    private bool _started, _loaded, _working, _syncing, _requestingSync, _settingAutoSync, _settingFilters, _closing;
     private string _port = "45830", _joinEndpoint = "";
     private string _managerStatus = "Loading saved meshes…";
     private string? _notice, _activity, _disconnectHandled;
@@ -38,6 +38,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public bool Announce { get; set; } = true;
     public bool IsActive { get; private set; }
     public bool AutoSyncEnabled { get; private set; }
+    public bool UseGitIgnore { get; private set; } = true;
+    public bool IgnoreHidden { get; private set; } = true;
     public string ActiveName { get; private set; } = "";
     public string ActiveFolder { get; private set; } = "";
     public string ActiveRole { get; private set; } = "";
@@ -59,6 +61,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public bool CanStop => _loaded && !_closing && !_working && IsActive;
     public bool CanSync => CanStop && !IsWorking && !NoPeers;
     public bool CanSetAutoSync => CanStop && !_settingAutoSync && _manager.CanSetAutoSync;
+    public bool CanSetFilters => CanStop && !_settingFilters && _manager.CanSetFilters;
     public bool InvalidPort => !TryPort(Port, out _);
     public bool InvalidEndpoint => !string.IsNullOrWhiteSpace(JoinEndpoint) && !HasEndpoint(JoinEndpoint);
 
@@ -196,6 +199,22 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         }
     }
 
+    public async Task SetFiltersAsync(bool? useGitIgnore = null, bool? ignoreHidden = null)
+    {
+        if (!CanSetFilters) return;
+        _settingFilters = true;
+        _notice = null;
+        Notify(nameof(CanSetFilters));
+        Notify(nameof(Status));
+        try { await _manager.SetFiltersAsync(useGitIgnore: useGitIgnore, ignoreHidden: ignoreHidden); }
+        catch (Exception ex) { if (!_closing && !_working && IsActive) ShowError(ex.GetBaseException().Message); }
+        finally
+        {
+            _settingFilters = false;
+            if (!_closing) RefreshManager();
+        }
+    }
+
     public async Task SyncAsync()
     {
         if (!CanSync) return;
@@ -252,6 +271,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         var active = _manager.Active;
         IsActive = active is not null;
         AutoSyncEnabled = IsActive && _manager.AutoSyncEnabled;
+        var filters = active?.Filters;
+        UseGitIgnore = filters?.UseGitIgnore ?? true;
+        IgnoreHidden = filters?.IgnoreHidden ?? true;
         ActiveName = active?.Name ?? "";
         ActiveFolder = active?.Folder ?? "";
         ActiveRole = active?.HostEndpoint is null ? "HOSTING THIS SESSION" : "JOINED THIS SESSION";
@@ -286,6 +308,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
 
         Notify(nameof(IsActive));
         Notify(nameof(AutoSyncEnabled));
+        Notify(nameof(UseGitIgnore));
+        Notify(nameof(IgnoreHidden));
         Notify(nameof(ActiveName));
         Notify(nameof(ActiveFolder));
         Notify(nameof(ActiveRole));
@@ -388,6 +412,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         Notify(nameof(CanStop));
         Notify(nameof(CanSync));
         Notify(nameof(CanSetAutoSync));
+        Notify(nameof(CanSetFilters));
     }
 
     private void Notify([CallerMemberName] string? name = null)

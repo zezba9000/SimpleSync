@@ -72,6 +72,20 @@ public partial class MainWindow : Window
         await _model.SetAutoSyncAsync(enabled);
     }
 
+    private async void UseGitIgnoreClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox box || box.IsChecked is not bool enabled) return;
+        box.SetCurrentValue(CheckBox.IsCheckedProperty, _model.UseGitIgnore);
+        await _model.SetFiltersAsync(useGitIgnore: enabled);
+    }
+
+    private async void IgnoreHiddenClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox box || box.IsChecked is not bool enabled) return;
+        box.SetCurrentValue(CheckBox.IsCheckedProperty, _model.IgnoreHidden);
+        await _model.SetFiltersAsync(ignoreHidden: enabled);
+    }
+
     private async void CopyClicked(object? sender, RoutedEventArgs e)
     {
         if (!_model.CanCopy) return;

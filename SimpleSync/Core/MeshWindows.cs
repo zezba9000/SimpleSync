@@ -42,13 +42,17 @@ internal static class MeshWindows
         using SafeFileHandle? h = Open(dir, name, 0x80, All, 1, 0, allowMissing: true);
         if (h is null)
             return MeshDirectory.Kind.Missing;
-        FileAttributes attrs = File.GetAttributes(h);
+        return EntryKind(File.GetAttributes(h));
+    }
+
+    private static MeshDirectory.Kind EntryKind(FileAttributes attrs)
+    {
         if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
             return MeshDirectory.Kind.Other;
         return (attrs & FileAttributes.Directory) != 0 ? MeshDirectory.Kind.Directory : MeshDirectory.Kind.File;
     }
 
-    internal static IEnumerable<string> Names(SafeFileHandle dir)
+    internal static IEnumerable<MeshDirectory.Entry> Entries(SafeFileHandle dir)
     {
         const int size = 16384;
         IntPtr buf = Marshal.AllocHGlobal(size);
@@ -66,7 +70,10 @@ internal static class MeshWindows
                     int next = Marshal.ReadInt32(row);
                     string name = Marshal.PtrToStringUni(row + 68, Marshal.ReadInt32(row, 60) / 2)!;
                     if (name is not "." and not "..")
-                        yield return name;
+                    {
+                        FileAttributes attrs = (FileAttributes)Marshal.ReadInt32(row, 56);
+                        yield return new(name, EntryKind(attrs), (attrs & FileAttributes.Hidden) != 0);
+                    }
                     if (next == 0) break;
                     offset += next;
                 }

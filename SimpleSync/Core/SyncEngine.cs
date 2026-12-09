@@ -13,9 +13,23 @@ public sealed record Inventory(FileEntry[] Files, DateTime? LastSyncTimeUtc, str
     // Optional on the wire and in saved state. Legacy three-field inventories
     // retain their constructor, deconstruction and conservative deletion rules.
     public FileEntry[]? BaselineFiles { get; init; }
+    // Older inventories may still know a path that was subsequently removed
+    // from tracking by a filter. That history is not proof of a later deletion.
+    public Dictionary<string, DateTime>? UntrackedAt { get; init; }
 
     public Inventory(FileEntry[] Files, DateTime? LastSyncTimeUtc, string[] KnownPaths, FileEntry[]? BaselineFiles)
         : this(Files, LastSyncTimeUtc, KnownPaths) => this.BaselineFiles = BaselineFiles;
+
+    internal void ValidateUntrackedHistory()
+    {
+        if (UntrackedAt == null) return;
+        foreach (var (path, stamp) in UntrackedAt)
+        {
+            MeshPaths.Validate(path);
+            if (stamp.Kind != DateTimeKind.Utc || LastSyncTimeUtc == null || stamp > LastSyncTimeUtc)
+                throw new InvalidDataException("Invalid untracked path checkpoint.");
+        }
+    }
 }
 public sealed record SyncChange(string Path, int Source, int[] Targets);
 

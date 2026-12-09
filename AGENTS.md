@@ -8,6 +8,7 @@ SimpleSync is a cross-platform peer-to-peer file synchronization application. It
 - **Every replica** selects its own local folder. A new folder can create a mesh or join one via LAN discovery or IP:Port. A saved folder can host the same mesh or join a different coordinator for it.
 - Once connected, any participant can trigger a full mesh sync.
 - **Auto-sync** is a shared session switch, initially off and never persisted. Any participant can request an explicit on/off value; the current coordinator serializes changes, broadcasts the value, and sends it to newly joined peers.
+- **Mesh filters** are shared and persisted, unlike Auto-sync. Respecting `.gitignore` and ignoring hidden entries default to on, including for previously saved meshes without filter settings.
 - Sync uses **newer-file-wins** for live files. Each participant persists the same successful UTC checkpoint and manifest. When checkpoints differ, reconciliation uses the latest available history, regardless of which device is hosting.
 
 **Target platforms:** Windows, macOS, Linux  
@@ -88,6 +89,7 @@ A logical mesh has a stable mesh ID; its replica on each machine is tied to a lo
 ## Sync Algorithm (High Level)
 
 1. Snapshot the session participants. Collect their current inventories (relative path, size, last-write UTC) **and their persisted checkpoints**, including the coordinator's. A peer joining mid-round participates in the next round.
+   Before planning, ask every participant whether any candidate (including historical paths and files present only elsewhere) is excluded by its local rule/attribute snapshot. Exclude the union mesh-wide from transfers, deletion evidence, and manifest verification. Remember when previously tracked paths became untracked so an offline replica cannot reapply obsolete deletion history after re-inclusion.
 2. For each previously known path, use the most recent checkpoint that knows it as the reference for recorded deletions/restorations. Use each peer's own baseline to distinguish a new offline edit/deletion from an unchanged stale replica. Never use a coordinator's clock or missing file alone as proof of deletion.
 3. Resolve live versions by newest last-write UTC. For a newly missing previously shared file, propagate the deletion unless another copy is newer than the relevant baseline. New, previously unseen paths are merged even when their timestamps are old.
 4. Transfer only differing files, then verify every participating folder against the resulting manifest before publishing a checkpoint. Do not mark an offline peer current or advance time merely because it reconnected.
@@ -102,6 +104,7 @@ Meshes are stored by their local folder path. Typical stored data per mesh:
 - Last successful full-sync UTC timestamp, live file manifest, and known path history
 - Friendly name, shared mesh ID, and local replica ID
 - NAT enabled preference
+- Shared `.gitignore` and hidden-entry preferences with their own revision; a newer settings revision can come from any replica and does not advance the file checkpoint.
 - List of previously seen peers (optional)
 
 Location of settings files is platform-appropriate (e.g. `%AppData%/SimpleSync` on Windows, `~/.config/SimpleSync` on Linux, `~/Library/Application Support/SimpleSync` on macOS).
@@ -110,6 +113,7 @@ Location of settings files is platform-appropriate (e.g. `%AppData%/SimpleSync` 
 
 - **Enable NAT** toggle → calls into `NATUtils` when a mesh is started as host.
 - **Auto-sync** checkbox in the active session → catch up on enable/join, then sync on change. Disabling drops queued work and lets an in-flight round finish. Keep events during a round unless successful verification covers them; a watcher overflow needs reconciliation.
+- **Mesh filters** → independent checkboxes. Apply requested changes between rounds, persist on every connected replica, and catch up if Auto-sync is on. Rules files still affect the scope when they are themselves hidden.
 - **IP:Port** read-only field (copyable) shown when hosting.
 - Other common settings (listen port, discovery enabled, etc.) can live here.
 

@@ -46,11 +46,11 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
     }
 
     private Packet Hello(string name) => new(Packet.Hello)
-        { MeshId = Settings.MeshId, ReplicaId = Settings.ReplicaId, Name = name, SupportsAutoSync = true };
+        { MeshId = Settings.MeshId, ReplicaId = Settings.ReplicaId, Name = name, SupportsAutoSync = true, Filters = Settings.Filters };
 
     public async Task StartAsync(IPEndPoint? remote)
     {
-        _watch = new AutoSyncWatcher(Settings.Folder, AutoReconcileAsync, WatchFailedAsync, Report);
+        _watch = new AutoSyncWatcher(Settings.Folder, AutoReconcileAsync, WatchFailedAsync, Report, IgnoreNotification);
         _connections.Changed += changed;
         _connections.Failed += message =>
         {
@@ -64,7 +64,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
             Endpoint = remote.ToString();
             await SaveAsync(Settings with
             {
-                MeshId = welcome.MeshId, Name = welcome.Name!
+                MeshId = welcome.MeshId, Name = welcome.Name!, Filters = welcome.Filters ?? Settings.Filters
             }, _stop.Token).ConfigureAwait(false);
             _connections.StartClient(host, HandleHostAsync);
             await host.Link.SendAsync(new Packet("ready"), _stop.Token).ConfigureAwait(false);
@@ -91,6 +91,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         await SaveAsync(Settings with { Port = port }, _stop.Token).ConfigureAwait(false);
         Report(status);
         _connections.ClientJoinedAsync = ClientJoinedAsync;
+        _connections.NegotiateFiltersAsync = NegotiateFiltersAsync;
         _connections.StartAccepting(Hello(Settings.Name), HandleClientAsync);
         if (Settings.Discovery) _announcements = AnnounceAsync(port);
     }
@@ -102,8 +103,14 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
     }
 
+    private long _scanSequence;
     private async Task<Inventory> ScanAsync(CancellationToken ct)
-        => new(await _files.ScanAsync(ct).ConfigureAwait(false), Settings.LastSyncTimeUtc, Settings.KnownPaths, Settings.BaselineFiles);
+    {
+        _scanSequence = _watch.LocalSequence;
+        var (files, filter) = await _files.ScanAsync(Settings.Filters, ct).ConfigureAwait(false);
+        _localFilter = filter;
+        return new(files, Settings.LastSyncTimeUtc, Settings.KnownPaths, Settings.BaselineFiles) { UntrackedAt = Settings.UntrackedAt };
+    }
 
     public async Task SyncAsync()
     {
@@ -113,6 +120,11 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
 
     private Task HandleClientAsync(Peer peer, Packet msg, Stream stream, CancellationToken ct)
     {
+        if (msg.Type == "filters-set" && peer.SupportsFilters)
+        {
+            _ = RequestedFiltersAsync(peer, msg, ct);
+            return Task.CompletedTask;
+        }
         if (msg.Type != "sync") return HandleAutoRequestAsync(peer, msg, ct);
         // The socket reader must remain available for replies to our own requests.
         // Take the gate synchronously so repeated requests don't queue more rounds.
@@ -152,13 +164,17 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         try
         {
             Report("Collecting file inventories…");
+            if (Settings.Filters.Enabled && clients.Any(p => !p.SupportsFilters))
+                throw new InvalidOperationException(LegacyFilterError);
             Trace.TraceInformation("mesh.sync.begin mesh={0} clients={1}", Settings.MeshId, clients.Length);
             Inventory[] all = new Inventory[clients.Length + 1];
             all[0] = await ScanAsync(ct).ConfigureAwait(false);
             for (int i = 0; i < clients.Length; ++i)
-                all[i + 1] = (await clients[i].Link.CallAsync(new Packet("scan"), ct).ConfigureAwait(false)).Inventory
+                all[i + 1] = (await clients[i].Link.CallAsync(new Packet("scan") { Filters = Settings.Filters }, ct).ConfigureAwait(false)).Inventory
                     ?? throw new InvalidDataException("Missing peer inventory.");
 
+            HashSet<string> excluded = await ExclusionsAsync(all, clients, ct).ConfigureAwait(false);
+            var untracked = ApplyScope(all, excluded, out var newlyUntracked);
             var plan = SyncEngine.Plan(all);
             var entries = all.Select(inv => inv.Files.ToDictionary(f => f.Path, StringComparer.Ordinal)).ToArray();
             var manifest = new Dictionary<string, FileEntry>(entries[0], StringComparer.Ordinal);
@@ -195,13 +211,15 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
 
             // Recheck the resulting tree everywhere before advancing anyone's history.
             // This catches local edits made during the round, including to untouched files.
-            await VerifyFilesAsync(manifest, ct).ConfigureAwait(false);
+            await VerifyFilesAsync(manifest, excluded, ct).ConfigureAwait(false);
             string[] known = all.SelectMany(inv => inv.KnownPaths.Concat(inv.Files.Select(f => f.Path)))
                 .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             DateTime stamp = SyncEngine.NextCheckpoint(all);
-            Inventory checkpoint = new([.. manifest.Values.OrderBy(f => f.Path, StringComparer.Ordinal)], stamp, known);
-            foreach (Peer peer in clients)
-                await peer.Link.CallAsync(new Packet("finish") { Inventory = checkpoint }, ct).ConfigureAwait(false);
+            foreach (string path in newlyUntracked) untracked[path] = stamp;
+            Inventory checkpoint = new([.. manifest.Values.OrderBy(f => f.Path, StringComparer.Ordinal)], stamp, known)
+                { UntrackedAt = untracked.Count == 0 ? null : untracked };
+            var finish = new Packet("finish") { Inventory = checkpoint, Paths = excluded.Count == 0 ? null : [.. excluded] };
+            foreach (Peer peer in clients) await peer.Link.CallAsync(finish, ct).ConfigureAwait(false);
             var commit = new Packet("commit");
             foreach (Peer peer in clients) await peer.Link.CallAsync(commit, ct).ConfigureAwait(false);
             await SaveCheckpointAsync(checkpoint, ct).ConfigureAwait(false);
@@ -242,6 +260,12 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
     private async Task ServeHostAsync(Peer host, Packet request, Stream stream, CancellationToken ct)
     {
         PeerLink link = host.Link;
+        if ((request.Type is "filters-save" or "filters-initial") && request.Filters is { } filters && host.SupportsFilters)
+        {
+            await AdoptFiltersAsync(filters, ct).ConfigureAwait(false);
+            if (request.Type == "filters-save") await link.SendAsync(new Packet("reply"), ct).ConfigureAwait(false);
+            return;
+        }
         if (request.Type == "auto-state")
         {
             await ApplyHostStateAsync(host, request, ct).ConfigureAwait(false);
@@ -258,6 +282,12 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         }
         if (request.Type == "scan")
         {
+            if (request.Filters is { } roundFilters)
+            {
+                await AdoptFiltersAsync(roundFilters, ct).ConfigureAwait(false);
+                if (roundFilters != Settings.Filters) throw new InvalidDataException("Mesh filter revisions disagree.");
+            }
+            _clientExcluded.Clear();
             _busy = true;
             _watch.BeginRound();
             _prepared = null;
@@ -268,9 +298,17 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
             return;
         }
         if (_clientInventory == null) throw new InvalidDataException("No sync is active.");
+        if (request.Type == "filter-paths" && request.Paths != null)
+        {
+            _clientExcluded = ExcludedPaths(_localFilter!, request.Paths);
+            await link.SendAsync(new Packet("reply") { Paths = [.. _clientExcluded] }, ct).ConfigureAwait(false);
+            return;
+        }
         if (request.Type is "get" or "put" or "delete")
         {
             FileEntry file = request.File ?? throw new InvalidDataException("No file specified.");
+            MeshPaths.Validate(file);
+            if (_localFilter!.Excludes(file.Path)) throw new InvalidDataException("Requested file is ignored by this replica.");
             _clientInventory.TryGetValue(file.Path, out FileEntry? expected);
             Report($"Syncing: {file.Path}");
             switch (request.Type)
@@ -288,8 +326,12 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         {
             if (next.LastSyncTimeUtc <= Settings.LastSyncTimeUtc) throw new InvalidDataException("Stale checkpoint.");
             // Validate paths and the history/live-manifest relationship before persisting.
+            next.ValidateUntrackedHistory();
             SyncEngine.Plan([next with { BaselineFiles = next.Files }]);
-            await VerifyFilesAsync(next.Files.ToDictionary(f => f.Path, StringComparer.Ordinal), ct).ConfigureAwait(false);
+            if (request.Paths != null) _clientExcluded.UnionWith(request.Paths);
+            if (next.KnownPaths.Any(path => _clientExcluded.Contains(path) || _localFilter!.Excludes(path)))
+                throw new InvalidDataException("Checkpoint contains an ignored path.");
+            await VerifyFilesAsync(next.Files.ToDictionary(f => f.Path, StringComparer.Ordinal), _clientExcluded, ct).ConfigureAwait(false);
             _prepared = next;
         }
         else if (request.Type == "commit" && _prepared != null)
@@ -305,10 +347,13 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         await link.SendAsync(new Packet("reply"), ct).ConfigureAwait(false);
     }
 
-    private async Task VerifyFilesAsync(Dictionary<string, FileEntry> expected, CancellationToken ct)
+    private async Task VerifyFilesAsync(Dictionary<string, FileEntry> expected, HashSet<string> excluded, CancellationToken ct)
     {
-        long sequence = _watch.LocalSequence;
-        FileEntry[] actual = await _files.ScanAsync(ct).ConfigureAwait(false);
+        // A changed ignore file or hidden attribute can expose a path on a different
+        // device. Only the original discovery pass verified the distributed scope.
+        long sequence = Settings.Filters.Enabled ? _scanSequence : _watch.LocalSequence;
+        var (files, _) = await _files.ScanAsync(Settings.Filters, ct).ConfigureAwait(false);
+        var actual = files.Where(f => !excluded.Contains(f.Path) && !_localFilter!.Excludes(f.Path)).ToArray();
         if (actual.Length != expected.Count || actual.Any(f => expected.GetValueOrDefault(f.Path) != f))
             throw new IOException("Folder changed during sync; retry with a fresh inventory.");
         _watch.VerifiedThrough(sequence);
@@ -318,7 +363,8 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
     {
         LastSyncTimeUtc = checkpoint.LastSyncTimeUtc,
         KnownPaths = checkpoint.KnownPaths,
-        BaselineFiles = checkpoint.Files
+        BaselineFiles = checkpoint.Files,
+        UntrackedAt = checkpoint.UntrackedAt
     }, ct);
 
     public async ValueTask DisposeAsync()

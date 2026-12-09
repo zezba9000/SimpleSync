@@ -14,6 +14,7 @@ namespace SimpleSync.Core;
 internal sealed class MeshDirectory : IDisposable
 {
     internal enum Kind { Missing, File, Directory, Other }
+    internal readonly record struct Entry(string Name, Kind Kind, bool Hidden);
     private readonly SafeFileHandle _handle;
     private readonly string _path;
     private List<MeshDirectory>? _ancestors;
@@ -146,8 +147,8 @@ internal sealed class MeshDirectory : IDisposable
     {
         if (OperatingSystem.IsWindows())
         {
-            foreach (string name in MeshWindows.Names(_handle))
-                yield return name;
+            foreach (Entry entry in MeshWindows.Entries(_handle))
+                yield return entry.Name;
             yield break;
         }
 
@@ -191,7 +192,24 @@ internal sealed class MeshDirectory : IDisposable
     {
         if (OperatingSystem.IsWindows())
             return MeshWindows.Kind(_handle, name);
-        return UnixKind(Fd, name, byHandle: false);
+        return UnixKind(Fd, name, byHandle: false, out _);
+    }
+
+    internal IEnumerable<Entry> Entries()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (Entry entry in MeshWindows.Entries(_handle))
+                yield return entry;
+        }
+        else
+        {
+            foreach (string name in Names())
+            {
+                Kind kind = UnixKind(Fd, name, byHandle: false, out bool hidden);
+                yield return new(name, kind, hidden);
+            }
+        }
     }
 
     internal FileStream OpenFile(string name, bool create = false)
@@ -204,7 +222,7 @@ internal sealed class MeshDirectory : IDisposable
         {
             if (OperatingSystem.IsWindows()
                 ? (File.GetAttributes(handle) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0
-                : UnixKind((int)handle.DangerousGetHandle(), "", byHandle: true) != Kind.File)
+                : UnixKind((int)handle.DangerousGetHandle(), "", byHandle: true, out _) != Kind.File)
                 throw new IOException($"Not a plain mesh file: {path}");
             return new FileStream(handle, create ? FileAccess.ReadWrite : FileAccess.Read, 65536, isAsync: OperatingSystem.IsWindows());
         }
@@ -261,10 +279,12 @@ internal sealed class MeshDirectory : IDisposable
     }
 
     // Darwin's stat64 ABI and Linux's architecture-independent statx ABI.
-    // Only the file type bits are needed. Do not treat FIFOs/devices as files.
-    private static Kind UnixKind(int fd, string name, bool byHandle)
+    // Do not treat FIFOs/devices as files. Darwin also supports UF_HIDDEN;
+    // on Linux hidden names are a dot-prefix convention, not a file attribute.
+    private static Kind UnixKind(int fd, string name, bool byHandle, out bool hidden)
     {
         Span<byte> data = stackalloc byte[256];
+        hidden = false;
         int rc;
         if (OperatingSystem.IsMacOS())
         {
@@ -281,6 +301,8 @@ internal sealed class MeshDirectory : IDisposable
                 return Kind.Missing;
             throw Error(name);
         }
+        if (OperatingSystem.IsMacOS())
+            hidden = (BitConverter.ToUInt32(data[116..]) & 0x8000) != 0; // st_flags & UF_HIDDEN
         int mode = BitConverter.ToUInt16(data[(OperatingSystem.IsMacOS() ? 4 : 28)..]);
         return (mode & 0xF000) switch { 0x8000 => Kind.File, 0x4000 => Kind.Directory, _ => Kind.Other };
     }

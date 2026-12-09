@@ -159,6 +159,14 @@
                                     <Button Content="Stop session" Click="StopClicked" IsEnabled="{Binding CanStop}" Margin="0,0,0,4"
                                             ToolTip.Tip="Keep the saved mesh and return to the connection options."/>
                                 </WrapPanel>
+                                <TextBlock Classes="label" Text="File filters" Margin="0,8,0,0"/>
+                                <TextBlock Classes="hint" Text="These filters apply to every device in this mesh and are saved between sessions."/>
+                                <StackPanel IsEnabled="{Binding CanSetFilters}">
+                                    <CheckBox Content="Use .gitignore rules" IsChecked="{Binding UseGitIgnore, Mode=OneWay}"
+                                              Click="UseGitIgnoreClicked"/>
+                                    <CheckBox Content="Skip hidden files and folders" IsChecked="{Binding IgnoreHidden, Mode=OneWay}"
+                                              Click="IgnoreHiddenClicked"/>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                         <Border Classes="card" Grid.Column="1" VerticalAlignment="Top">

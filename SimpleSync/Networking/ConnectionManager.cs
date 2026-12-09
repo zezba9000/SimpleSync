@@ -7,10 +7,11 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using SimpleSync.Core;
 
 namespace SimpleSync.Networking;
 
-internal sealed record Peer(Guid Id, string Name, PeerLink Link, bool SupportsAutoSync)
+internal sealed record Peer(Guid Id, string Name, PeerLink Link, bool SupportsAutoSync, bool SupportsFilters)
 {
     public string Label => $"{Name} ({Link.Address})";
 }
@@ -26,6 +27,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
     public event Action? Changed;
     public event Action<string>? Failed;
     public Func<Peer, CancellationToken, Task>? ClientJoinedAsync { get; set; }
+    public Func<Packet, CancellationToken, Task<MeshFilters>>? NegotiateFiltersAsync { get; set; }
     public Peer[] Peers { get { lock (_gate) return [.. _peers.Values.OrderBy(p => p.Id)]; } }
     public int Port => ((IPEndPoint)_listener!.LocalEndpoint).Port;
 
@@ -71,8 +73,17 @@ internal sealed class ConnectionManager : IAsyncDisposable
                     timeout.Token).ConfigureAwait(false);
                 return;
             }
-            var peer = new Peer(hello.ReplicaId, hello.Name!, link, hello.SupportsAutoSync);
+            var peer = new Peer(hello.ReplicaId, hello.Name!, link, hello.SupportsAutoSync, hello.Filters != null);
             if (peer.Id == welcome.ReplicaId) throw new InvalidDataException("Cannot connect a replica to itself.");
+            if (NegotiateFiltersAsync != null)
+            {
+                try { welcome = welcome with { Filters = await NegotiateFiltersAsync(hello, timeout.Token).ConfigureAwait(false) }; }
+                catch (InvalidOperationException ex)
+                {
+                    await link.SendAsync(new Packet("error") { Message = ex.Message }, timeout.Token).ConfigureAwait(false);
+                    return;
+                }
+            }
             await link.SendAsync(welcome, timeout.Token).ConfigureAwait(false);
             // Only admit the client to a round after its folder association was persisted.
             if ((await link.ReadAsync(timeout.Token, 4096).ConfigureAwait(false)).Type != "ready")
@@ -101,7 +112,9 @@ internal sealed class ConnectionManager : IAsyncDisposable
             ValidateHello(reply);
             if (reply.MeshId == Guid.Empty || hello.MeshId != Guid.Empty && hello.MeshId != reply.MeshId)
                 throw new InvalidDataException("Host mesh ID does not match the saved mesh.");
-            return (reply, new Peer(reply.ReplicaId, reply.Name!, link, reply.SupportsAutoSync));
+            if (reply.Filters == null && hello.Filters is { Enabled: true })
+                throw new InvalidOperationException("The host must be updated to support this folder’s ignore settings.");
+            return (reply, new Peer(reply.ReplicaId, reply.Name!, link, reply.SupportsAutoSync, reply.Filters != null));
         }
         catch { socket.Dispose(); throw; }
     }

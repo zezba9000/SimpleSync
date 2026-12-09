@@ -20,6 +20,11 @@ internal sealed record Packet(string Type)
     public Guid ReplicaId { get; init; }
     // Optional capabilities keep manual sync interoperable with earlier v1 peers.
     public bool SupportsAutoSync { get; init; }
+    // Non-null in a hello from versions that can negotiate and enforce filtered inventories.
+    public MeshFilters? Filters { get; init; }
+    public bool? UseGitIgnore { get; init; }
+    public bool? IgnoreHidden { get; init; }
+    public string[]? Paths { get; init; }
     public bool? AutoSync { get; init; }
     public long Revision { get; init; }
     public FileEntry? File { get; init; }

@@ -22,7 +22,18 @@ To remove a mesh from this device, stop the session, select it under **Saved mes
 
 Check **Auto-sync** in the current mesh to enable it for the whole session. Any connected device can switch it on or off; a device joining an existing session inherits its setting. Starting a new host session always starts with Auto-sync off, even for a saved mesh.
 
-Enabling Auto-sync or joining an enabled session triggers a catch-up sync when there are peers. After that, each device watches its shared folder and subfolders using operating-system notifications. Creates, edits, renames, and deletions are grouped into sync rounds; there is no periodic scan while idle. Turning Auto-sync off stops the watchers and pending automatic work without interrupting an active transfer. **Sync now** still works either way. Devices running an older version can participate in sync rounds but cannot report their own changes automatically.
+Enabling Auto-sync or joining an enabled session triggers a catch-up sync when there are peers. After that, each device watches its shared folder and subfolders using operating-system notifications. Creates, edits, renames, and deletions are grouped into sync rounds; there is no periodic scan while idle. Turning Auto-sync off stops the watchers and pending automatic work without interrupting an active transfer. **Sync now** still works either way.
+
+### Mesh filters
+
+The current mesh has two shared settings, both on by default:
+
+- **Use .gitignore rules** reads `.gitignore` files in the shared folder and its subfolders. For example, `build/` skips build directories, and `*.log` followed by `!keep.log` excludes logs except `keep.log`. No Git installation or repository is required.
+- **Skip hidden files and folders** excludes dot-prefixed names and entries marked hidden by the filesystem. `.gitignore` is still read for its rules even when the file itself is hidden and not copied.
+
+Each device evaluates its own folder. If any participant ignores a path, that round leaves every copy untouched: it is not uploaded, overwritten, or deleted. Removing the exclusion makes it eligible for sync again.
+
+Changing either checkbox saves the setting on connected replicas, including when Auto-sync is off. Late joiners receive the saved settings, and a replica that becomes the next host keeps them. With Auto-sync on, changes prompt a new round; otherwise use **Sync now**. Older app versions cannot participate with filters enabled.
 
 ## Publish a desktop build
 

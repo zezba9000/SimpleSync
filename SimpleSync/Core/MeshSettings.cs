@@ -9,6 +9,16 @@ using System.Threading.Tasks;
 
 namespace SimpleSync.Core;
 
+public sealed record MeshFilters(bool UseGitIgnore = true, bool IgnoreHidden = true)
+{
+    // Independent of the file checkpoint: changing a setting is not a successful sync.
+    public long Revision { get; init; }
+    public Guid Writer { get; init; }
+    internal bool Enabled => UseGitIgnore || IgnoreHidden;
+    internal bool IsNewerThan(MeshFilters other) => Revision > other.Revision ||
+        (Revision == other.Revision && Writer.CompareTo(other.Writer) > 0);
+}
+
 public sealed record MeshSettings
 {
     public required string Folder { get; init; }
@@ -19,11 +29,13 @@ public sealed record MeshSettings
     public int Port { get; init; } = 45830;
     public bool EnableNat { get; init; }
     public bool Discovery { get; init; } = true;
+    public MeshFilters Filters { get; init; } = new();
     public DateTime? LastSyncTimeUtc { get; init; }
 
     // Keep previously synchronized paths, including deletions, for offline replicas.
     public string[] KnownPaths { get; init; } = [];
     public FileEntry[]? BaselineFiles { get; init; }
+    public Dictionary<string, DateTime>? UntrackedAt { get; init; }
 }
 
 internal sealed class MeshStore(string directory)

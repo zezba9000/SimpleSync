@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -11,21 +12,41 @@ public sealed class MeshFiles(string root)
 {
     private readonly string _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
 
-    public Task<FileEntry[]> ScanAsync(CancellationToken ct) => Task.Run(() =>
+    public async Task<FileEntry[]> ScanAsync(CancellationToken ct) =>
+        (await ScanAsync(new MeshFilters(false, false), ct).ConfigureAwait(false)).Files;
+
+    internal Task<(FileEntry[] Files, MeshFilterSnapshot Filter)> ScanAsync(MeshFilters settings, CancellationToken ct) => Task.Run(async () =>
     {
         using MeshDirectory rootDir = MeshDirectory.OpenRoot(_root);
         var files = new List<FileEntry>();
         var names = new MeshPaths.NameTree();
-        var pending = new Stack<string>();
-        pending.Push("");
-        while (pending.TryPop(out string? prefix))
+        var scopes = new Dictionary<string, MeshFilterSnapshot.Scope>(StringComparer.Ordinal);
+        var excluded = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<(string Directory, MeshFilterSnapshot.Scope? ParentRules)>();
+        pending.Push(("", null));
+        while (pending.TryPop(out var next))
         {
             ct.ThrowIfCancellationRequested();
+            var (prefix, scope) = next;
             using MeshDirectory? child = prefix.Length == 0 ? null : rootDir.Descend(prefix, create: false);
             MeshDirectory dir = child ?? rootDir;
-            foreach (string name in dir.Names())
+            const string ignoreFile = ".gitignore";
+            if (settings.UseGitIgnore && dir.GetKind(ignoreFile) == MeshDirectory.Kind.File &&
+                dir.Names().Contains(ignoreFile, StringComparer.Ordinal))
+            {
+                // Only an actual, literal, regular .gitignore supplies rules.
+                // OpenFile rechecks the type on the no-follow handle after open.
+                dir.CheckSpelling(ignoreFile);
+                using FileStream file = dir.OpenFile(ignoreFile);
+                using var reader = new StreamReader(file);
+                string text = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
+                scope = new(scope, new GitIgnoreRules(prefix, text));
+                scopes.Add(prefix, scope);
+            }
+            foreach (MeshDirectory.Entry entry in dir.Entries())
             {
                 ct.ThrowIfCancellationRequested();
+                string name = entry.Name;
                 if (MeshPaths.IsInternal(name))
                 {
                     if (dir.GetKind(name) is MeshDirectory.Kind.Directory or MeshDirectory.Kind.Other)
@@ -34,14 +55,22 @@ public sealed class MeshFiles(string root)
                 }
                 if (MeshPaths.IsBackup(name))
                     throw new IOException($"Unfinished sync in '{prefix}/{name}'. Inspect its original file before syncing again.");
+                if (settings.IgnoreHidden && name[0] == '.') continue;
                 string path = prefix.Length == 0 ? name : prefix + "/" + name;
+                bool directory = entry.Kind == MeshDirectory.Kind.Directory;
+                if ((settings.IgnoreHidden && entry.Hidden) || scope?.Excludes(path, directory) == true)
+                {
+                    // Remember the observed type's exclusion even for a remote
+                    // candidate of a different type at (or beneath) this name.
+                    excluded.Add(path);
+                    continue;
+                }
                 MeshPaths.Validate(path);
-                MeshDirectory.Kind kind = dir.GetKind(name);
-                names.Add(path, directory: kind == MeshDirectory.Kind.Directory);
-                switch (kind)
+                names.Add(path, directory);
+                switch (entry.Kind)
                 {
                     case MeshDirectory.Kind.Directory:
-                        pending.Push(path);
+                        pending.Push((path, scope));
                         break;
                     case MeshDirectory.Kind.File:
                         using (FileStream file = dir.OpenFile(name))
@@ -56,7 +85,7 @@ public sealed class MeshFiles(string root)
             dir.VerifyBinding();
         }
         files.Sort(static (a, b) => string.CompareOrdinal(a.Path, b.Path));
-        return files.ToArray();
+        return (files.ToArray(), new MeshFilterSnapshot(settings.IgnoreHidden, scopes, excluded));
     }, ct);
 
     public async Task SendAsync(FileEntry entry, Stream destination, CancellationToken ct)
