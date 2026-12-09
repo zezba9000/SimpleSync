@@ -103,14 +103,23 @@ internal static class MeshWindows
         finally { Marshal.FreeHGlobal(buf); }
     }
 
-    internal static void Unlink(SafeFileHandle dir, string name, bool directory)
+    internal static void Unlink(SafeFileHandle dir, string name, bool directory, bool ignoreReadOnly = false)
     {
         using SafeFileHandle? h = Open(dir, name, 0x10000, All, 1,
             directory ? DirectoryFile : NonDirectoryFile, allowMissing: !directory);
         if (h is null) return;
-        int delete = 1; // FILE_DISPOSITION_INFO
-        if (!SetFileInformationByHandle(h, 4, ref delete, sizeof(int)))
-            throw new IOException($"{name}: {new Win32Exception(Marshal.GetLastPInvokeError()).Message}");
+        // FileDispositionInfoEx can unlink a read-only Git object without
+        // changing attributes on other hard links to the same object.
+        int delete = 1; // FileDispositionInfo
+        if (SetFileInformationByHandle(h, 4, ref delete, sizeof(int))) return;
+        int error = Marshal.GetLastPInvokeError();
+        if (ignoreReadOnly && error == 5) // ERROR_ACCESS_DENIED
+        {
+            delete = 0x11; // DELETE | IGNORE_READONLY_ATTRIBUTE
+            if (SetFileInformationByHandle(h, 21, ref delete, sizeof(int))) return;
+            error = Marshal.GetLastPInvokeError();
+        }
+        throw new IOException($"{name}: {new Win32Exception(error).Message}");
     }
 
     private static SafeFileHandle? Open(SafeFileHandle parent, string name, uint access, FileShare share,

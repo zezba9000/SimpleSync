@@ -26,14 +26,21 @@ Enabling Auto-sync or joining an enabled session triggers a catch-up sync when t
 
 ### Mesh filters
 
-The current mesh has two shared settings, both on by default:
+The current mesh has three shared settings:
 
-- **Use .gitignore rules** reads `.gitignore` files in the shared folder and its subfolders. For example, `build/` skips build directories, and `*.log` followed by `!keep.log` excludes logs except `keep.log`. No Git installation or repository is required.
-- **Skip hidden files and folders** excludes dot-prefixed names and entries marked hidden by the filesystem. `.gitignore` is still read for its rules even when the file itself is hidden and not copied.
+- **Use .gitignore rules** (on by default) reads `.gitignore` files in the shared folder and its subfolders. For example, `build/` skips build directories, and `*.log` followed by `!keep.log` excludes logs except `keep.log`. No Git installation or repository is required.
+- **Skip hidden files and folders** (on by default) excludes dot-prefixed names and entries marked hidden by the filesystem. `.gitignore` is still read for its rules even when the file itself is hidden and not copied.
+- **Sync Git repository data (.git)** (off by default) includes repository history and project settings files even if hidden or matched by `.gitignore`. This includes root and nested `.gitignore` and `.gitattributes`, plus `.gitmodules`, `.mailmap`, `.git-blame-ignore-revs`, `.lfsconfig`, `.gitkeep`, `.git_archival.txt`, and `.gitreview`. Excluded parent folders are still skipped. This is not a wildcard for everything starting with `.git`: it does not force-include user files such as `.gitconfig` or `.git-credentials`. With the option off, the ordinary filters apply as before.
 
 Each device evaluates its own folder. If any participant ignores a path, that round leaves every copy untouched: it is not uploaded, overwritten, or deleted. Removing the exclusion makes it eligible for sync again.
 
-Changing either checkbox saves the setting on connected replicas, including when Auto-sync is off. Late joiners receive the saved settings, and a replica that becomes the next host keeps them. With Auto-sync on, changes prompt a new round; otherwise use **Sync now**. Older app versions cannot participate with filters enabled.
+Changing a checkbox saves the setting on connected replicas, including when Auto-sync is off. Late joiners receive the saved settings, and a replica that becomes the next host keeps them. With Auto-sync on, changes prompt a new round; otherwise use **Sync now**. Every participant needs a version that supports the enabled filters.
+
+#### What goes inside `.git`?
+
+The Git option copies `HEAD`, shared refs (branches, tags, notes, etc.), `packed-refs`, loose and packed objects, shallow boundaries, and reftable data. It leaves local configuration and remote URLs, the staging index, hooks, loose reflogs, worktree links, in-progress merge/rebase state, `.lock` files, temporary packs, and rebuildable caches alone. A `.git` **file** pointing to a linked worktree or submodule is never followed or copied by this option. The policy follows Git’s [repository layout](https://git-scm.com/docs/gitrepository-layout) and [worktree rules](https://git-scm.com/docs/git-worktree).
+
+This copies files, not Git transactions: sync one writer at a time for the same branch. The receiving checkout keeps its own index and config; staged changes and remote configuration aren't reproduced. For non-default repository formats (such as SHA-256 or reftable), initialize the receiving repo with the matching format. Objects stored only in external alternates, partial-clone remotes, or Git LFS are not materialized by SimpleSync.
 
 ## Publish a desktop build
 

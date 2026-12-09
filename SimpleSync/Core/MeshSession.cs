@@ -45,8 +45,12 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         saved(value);
     }
 
-    private Packet Hello(string name) => new(Packet.Hello)
-        { MeshId = Settings.MeshId, ReplicaId = Settings.ReplicaId, Name = name, SupportsAutoSync = true, Filters = Settings.Filters };
+    private Packet Hello(string name, bool offer = false) => new(offer && Settings.Filters.IncludeGitDirectory
+        ? Packet.GitDirectoryHello : Packet.Hello)
+    {
+        MeshId = Settings.MeshId, ReplicaId = Settings.ReplicaId, Name = name, SupportsAutoSync = true,
+        SupportsGitDirectory = true, Filters = Settings.Filters
+    };
 
     public async Task StartAsync(IPEndPoint? remote)
     {
@@ -59,7 +63,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         };
         if (remote != null)
         {
-            (Packet welcome, Peer host) = await _connections.DialAsync(remote, Hello(Environment.MachineName)).ConfigureAwait(false);
+            (Packet welcome, Peer host) = await _connections.DialAsync(remote, Hello(Environment.MachineName, offer: true)).ConfigureAwait(false);
             _host = host;
             Endpoint = remote.ToString();
             await SaveAsync(Settings with
@@ -164,8 +168,8 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         try
         {
             Report("Collecting file inventories…");
-            if (Settings.Filters.Enabled && clients.Any(p => !p.SupportsFilters))
-                throw new InvalidOperationException(LegacyFilterError);
+            foreach (Peer peer in clients)
+                RequireFilterSupport(Settings.Filters, peer.SupportsFilters, peer.SupportsGitDirectory);
             Trace.TraceInformation("mesh.sync.begin mesh={0} clients={1}", Settings.MeshId, clients.Length);
             Inventory[] all = new Inventory[clients.Length + 1];
             all[0] = await ScanAsync(ct).ConfigureAwait(false);
@@ -188,7 +192,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
                 {
                     foreach (int target in change.Targets)
                     {
-                        if (target == 0) await _files.DeleteAsync(local!, ct).ConfigureAwait(false);
+                        if (target == 0) await _files.DeleteAsync(local!, ct, Settings.Filters.IncludeGitDirectory).ConfigureAwait(false);
                         else await clients[target - 1].Link.CallAsync(new Packet("delete") { File = entries[target][change.Path] }, ct).ConfigureAwait(false);
                     }
                     manifest.Remove(change.Path);
@@ -201,7 +205,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
                 {
                     await clients[change.Source - 1].Link.CallAsync(new Packet("get") { File = winner }, ct,
                         download: (reply, stream, token) => reply.File == winner
-                            ? _files.ReceiveAsync(winner, local, stream, token)
+                            ? _files.ReceiveAsync(winner, local, stream, token, Settings.Filters.IncludeGitDirectory)
                             : throw new InvalidDataException("Peer sent a different file than requested.")).ConfigureAwait(false);
                 }
                 foreach (int target in change.Targets.Where(t => t != 0))
@@ -262,6 +266,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         PeerLink link = host.Link;
         if ((request.Type is "filters-save" or "filters-initial") && request.Filters is { } filters && host.SupportsFilters)
         {
+            RequireFilterSupport(filters, host.SupportsFilters, host.SupportsGitDirectory);
             await AdoptFiltersAsync(filters, ct).ConfigureAwait(false);
             if (request.Type == "filters-save") await link.SendAsync(new Packet("reply"), ct).ConfigureAwait(false);
             return;
@@ -284,9 +289,12 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         {
             if (request.Filters is { } roundFilters)
             {
+                RequireFilterSupport(roundFilters, host.SupportsFilters, host.SupportsGitDirectory);
                 await AdoptFiltersAsync(roundFilters, ct).ConfigureAwait(false);
                 if (roundFilters != Settings.Filters) throw new InvalidDataException("Mesh filter revisions disagree.");
             }
+            else if (Settings.Filters.Enabled)
+                throw new InvalidDataException("The host did not supply the mesh filters for this round.");
             _clientExcluded.Clear();
             _busy = true;
             _watch.BeginRound();
@@ -317,8 +325,8 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
                     await link.SendAsync(new Packet("data") { File = file }, ct,
                         (output, token) => _files.SendAsync(file, output, token)).ConfigureAwait(false);
                     return;
-                case "put": await _files.ReceiveAsync(file, expected, stream, ct).ConfigureAwait(false); break;
-                case "delete" when file == expected: await _files.DeleteAsync(file, ct).ConfigureAwait(false); break;
+                case "put": await _files.ReceiveAsync(file, expected, stream, ct, Settings.Filters.IncludeGitDirectory).ConfigureAwait(false); break;
+                case "delete" when file == expected: await _files.DeleteAsync(file, ct, Settings.Filters.IncludeGitDirectory).ConfigureAwait(false); break;
                 default: throw new InvalidDataException("Requested file differs from the inventory.");
             }
         }
@@ -356,6 +364,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         var actual = files.Where(f => !excluded.Contains(f.Path) && !_localFilter!.Excludes(f.Path)).ToArray();
         if (actual.Length != expected.Count || actual.Any(f => expected.GetValueOrDefault(f.Path) != f))
             throw new IOException("Folder changed during sync; retry with a fresh inventory.");
+        if (Settings.Filters.IncludeGitDirectory) _files.EnsureGitLayout(actual, ct);
         _watch.VerifiedThrough(sequence);
     }
 

@@ -270,10 +270,10 @@ internal sealed class MeshDirectory : IDisposable
         return (BitConverter.ToUInt64(data[136..]), BitConverter.ToUInt64(data[32..]));
     }
 
-    internal void Unlink(string name)
+    internal void Unlink(string name, bool ignoreReadOnly = false)
     {
         if (OperatingSystem.IsWindows())
-            MeshWindows.Unlink(_handle, name, directory: false);
+            MeshWindows.Unlink(_handle, name, directory: false, ignoreReadOnly);
         else if (unlinkat(Fd, name, 0) < 0 && Marshal.GetLastPInvokeError() != 2)
             throw Error(name);
     }

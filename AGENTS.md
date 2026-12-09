@@ -8,7 +8,7 @@ SimpleSync is a cross-platform peer-to-peer file synchronization application. It
 - **Every replica** selects its own local folder. A new folder can create a mesh or join one via LAN discovery or IP:Port. A saved folder can host the same mesh or join a different coordinator for it.
 - Once connected, any participant can trigger a full mesh sync.
 - **Auto-sync** is a shared session switch, initially off and never persisted. Any participant can request an explicit on/off value; the current coordinator serializes changes, broadcasts the value, and sends it to newly joined peers.
-- **Mesh filters** are shared and persisted, unlike Auto-sync. Respecting `.gitignore` and ignoring hidden entries default to on, including for previously saved meshes without filter settings.
+- **Mesh filters** are shared and persisted, unlike Auto-sync. Respecting `.gitignore` and ignoring hidden entries default to on. Including Git repository data (`.git`) defaults to off, also for older saved meshes.
 - Sync uses **newer-file-wins** for live files. Each participant persists the same successful UTC checkpoint and manifest. When checkpoints differ, reconciliation uses the latest available history, regardless of which device is hosting.
 
 **Target platforms:** Windows, macOS, Linux  
@@ -104,7 +104,7 @@ Meshes are stored by their local folder path. Typical stored data per mesh:
 - Last successful full-sync UTC timestamp, live file manifest, and known path history
 - Friendly name, shared mesh ID, and local replica ID
 - NAT enabled preference
-- Shared `.gitignore` and hidden-entry preferences with their own revision; a newer settings revision can come from any replica and does not advance the file checkpoint.
+- Shared `.gitignore`, hidden-entry, and `.git` repository-data preferences with their own revision; a newer settings revision can come from any replica and does not advance the file checkpoint.
 - List of previously seen peers (optional)
 
 Location of settings files is platform-appropriate (e.g. `%AppData%/SimpleSync` on Windows, `~/.config/SimpleSync` on Linux, `~/Library/Application Support/SimpleSync` on macOS).
@@ -114,6 +114,7 @@ Location of settings files is platform-appropriate (e.g. `%AppData%/SimpleSync` 
 - **Enable NAT** toggle → calls into `NATUtils` when a mesh is started as host.
 - **Auto-sync** checkbox in the active session → catch up on enable/join, then sync on change. Disabling drops queued work and lets an in-flight round finish. Keep events during a round unless successful verification covers them; a watcher overflow needs reconciliation.
 - **Mesh filters** → independent checkboxes. Apply requested changes between rounds, persist on every connected replica, and catch up if Auto-sync is on. Rules files still affect the scope when they are themselves hidden.
+- **Sync Git repository data (.git)** → override ordinary filters for portable Git repository data and project controls such as `.gitignore`, `.gitattributes`, and `.gitmodules` in otherwise reachable directories. Do not blanket-include `.git*` or walk ignored ancestors. Use the same policy for scans, remote-only paths, and watcher hints. Leave Git locks, staging/config/hooks, worktree administration, and unknown internal files local; never follow gitfiles. Require support on all participants before enabling. With the option off, preserve ordinary filter behavior.
 - **IP:Port** read-only field (copyable) shown when hosting.
 - Other common settings (listen port, discovery enabled, etc.) can live here.
 

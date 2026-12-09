@@ -70,10 +70,10 @@ internal sealed partial class MeshSession
         await _modeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            var filters = Settings.Filters;
+            RequireFilterSupport(filters, peer.SupportsFilters, peer.SupportsGitDirectory);
             if (peer.SupportsFilters)
-                await SendStateAsync(peer, new Packet("filters-initial") { Filters = Settings.Filters }, ct).ConfigureAwait(false);
-            else if (Settings.Filters.Enabled)
-                throw new InvalidOperationException(LegacyFilterError);
+                await SendStateAsync(peer, new Packet("filters-initial") { Filters = filters }, ct).ConfigureAwait(false);
             if (peer.SupportsAutoSync) await SendStateAsync(peer, ModePacket(), ct).ConfigureAwait(false);
             _watch.Signal(); // include newly joined (and previously offline) replicas
         }

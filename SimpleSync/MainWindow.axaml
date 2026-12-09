@@ -166,7 +166,13 @@
                                               Click="UseGitIgnoreClicked"/>
                                     <CheckBox Content="Skip hidden files and folders" IsChecked="{Binding IgnoreHidden, Mode=OneWay}"
                                               Click="IgnoreHiddenClicked"/>
+                                    <CheckBox Content="Sync Git repository data (.git)" IsChecked="{Binding IncludeGitDirectory, Mode=OneWay}"
+                                              IsEnabled="{Binding CanSetGitDirectory}" Click="IncludeGitDirectoryClicked"/>
                                 </StackPanel>
+                                <TextBlock Classes="hint"
+                                           Text="Includes Git history and project files like .gitignore and .gitattributes even when hidden or ignored. Local config, hooks and locks stay on this device."/>
+                                <TextBlock Classes="hint" IsVisible="{Binding GitDirectoryUnavailable}"
+                                           Text="Update all connected devices to use Git repository sync."/>
                             </StackPanel>
                         </Border>
                         <Border Classes="card" Grid.Column="1" VerticalAlignment="Top">

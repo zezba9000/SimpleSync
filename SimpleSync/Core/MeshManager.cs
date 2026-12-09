@@ -27,6 +27,7 @@ public sealed class MeshManager : IAsyncDisposable
     public bool AutoSyncEnabled => _session?.AutoSyncEnabled ?? false;
     public bool CanSetAutoSync => _session?.CanSetAutoSync ?? false;
     public bool CanSetFilters => _session?.CanSetFilters ?? false;
+    public bool CanSetGitDirectory => _session?.CanSetGitDirectory ?? false;
     public string Status => _session?.Status ?? "Choose a folder to host or join a mesh.";
 
     public async Task LoadAsync()
@@ -133,8 +134,8 @@ public sealed class MeshManager : IAsyncDisposable
     public Task SyncAsync() => (_session ?? throw new InvalidOperationException("Open a mesh first.")).SyncAsync();
     public Task SetAutoSyncAsync(bool enabled) =>
         (_session ?? throw new InvalidOperationException("Open a mesh first.")).SetAutoSyncAsync(enabled);
-    public Task SetFiltersAsync(bool? useGitIgnore = null, bool? ignoreHidden = null) =>
-        (_session ?? throw new InvalidOperationException("Open a mesh first.")).SetFiltersAsync(useGitIgnore, ignoreHidden);
+    public Task SetFiltersAsync(bool? useGitIgnore = null, bool? ignoreHidden = null, bool? includeGitDirectory = null) =>
+        (_session ?? throw new InvalidOperationException("Open a mesh first.")).SetFiltersAsync(useGitIgnore, ignoreHidden, includeGitDirectory);
 
     public async Task StopAsync()
     {

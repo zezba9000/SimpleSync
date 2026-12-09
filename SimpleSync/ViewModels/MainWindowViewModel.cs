@@ -40,6 +40,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public bool AutoSyncEnabled { get; private set; }
     public bool UseGitIgnore { get; private set; } = true;
     public bool IgnoreHidden { get; private set; } = true;
+    public bool IncludeGitDirectory { get; private set; }
     public string ActiveName { get; private set; } = "";
     public string ActiveFolder { get; private set; } = "";
     public string ActiveRole { get; private set; } = "";
@@ -62,6 +63,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public bool CanSync => CanStop && !IsWorking && !NoPeers;
     public bool CanSetAutoSync => CanStop && !_settingAutoSync && _manager.CanSetAutoSync;
     public bool CanSetFilters => CanStop && !_settingFilters && _manager.CanSetFilters;
+    public bool CanSetGitDirectory => CanSetFilters && _manager.CanSetGitDirectory;
+    public bool GitDirectoryUnavailable => IsActive && !_manager.CanSetGitDirectory;
     public bool InvalidPort => !TryPort(Port, out _);
     public bool InvalidEndpoint => !string.IsNullOrWhiteSpace(JoinEndpoint) && !HasEndpoint(JoinEndpoint);
 
@@ -199,14 +202,15 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         }
     }
 
-    public async Task SetFiltersAsync(bool? useGitIgnore = null, bool? ignoreHidden = null)
+    public async Task SetFiltersAsync(bool? useGitIgnore = null, bool? ignoreHidden = null, bool? includeGitDirectory = null)
     {
         if (!CanSetFilters) return;
         _settingFilters = true;
         _notice = null;
         Notify(nameof(CanSetFilters));
+        Notify(nameof(CanSetGitDirectory));
         Notify(nameof(Status));
-        try { await _manager.SetFiltersAsync(useGitIgnore: useGitIgnore, ignoreHidden: ignoreHidden); }
+        try { await _manager.SetFiltersAsync(useGitIgnore, ignoreHidden, includeGitDirectory); }
         catch (Exception ex) { if (!_closing && !_working && IsActive) ShowError(ex.GetBaseException().Message); }
         finally
         {
@@ -274,6 +278,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         var filters = active?.Filters;
         UseGitIgnore = filters?.UseGitIgnore ?? true;
         IgnoreHidden = filters?.IgnoreHidden ?? true;
+        IncludeGitDirectory = filters?.IncludeGitDirectory ?? false;
         ActiveName = active?.Name ?? "";
         ActiveFolder = active?.Folder ?? "";
         ActiveRole = active?.HostEndpoint is null ? "HOSTING THIS SESSION" : "JOINED THIS SESSION";
@@ -310,6 +315,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         Notify(nameof(AutoSyncEnabled));
         Notify(nameof(UseGitIgnore));
         Notify(nameof(IgnoreHidden));
+        Notify(nameof(IncludeGitDirectory));
         Notify(nameof(ActiveName));
         Notify(nameof(ActiveFolder));
         Notify(nameof(ActiveRole));
@@ -413,6 +419,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         Notify(nameof(CanSync));
         Notify(nameof(CanSetAutoSync));
         Notify(nameof(CanSetFilters));
+        Notify(nameof(CanSetGitDirectory));
+        Notify(nameof(GitDirectoryUnavailable));
     }
 
     private void Notify([CallerMemberName] string? name = null)

@@ -100,8 +100,10 @@ public sealed class MeshFilterIntegrationTests
         await ExpectFileAsync(fresh, ".cache/out.tmp", "both filters off");
     }
 
-    [Fact]
-    public async Task SavedMeshWithNoFiltersPropertyReopensWithBothFiltersEnabled()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OlderSavedMeshesReopenWithGitOptInOff(bool predatesAllFilters)
     {
         using var temp = new TestDirectory();
         Guid meshId;
@@ -112,16 +114,24 @@ public sealed class MeshFilterIntegrationTests
         }
         string path = Assert.Single(Directory.GetFiles(temp.Folder("legacy-settings"), "*.json"));
         var old = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
-        old.Remove(nameof(MeshSettings.Filters));
+        if (predatesAllFilters) old.Remove(nameof(MeshSettings.Filters));
+        else
+        {
+            var filters = old[nameof(MeshSettings.Filters)]!.AsObject();
+            filters.Remove(nameof(MeshFilters.IncludeGitDirectory));
+            filters[nameof(MeshFilters.UseGitIgnore)] = false; // Preserve the user's previous choice.
+        }
         await File.WriteAllTextAsync(path, old.ToJsonString());
 
         await using var reopened = new LoopbackNode(temp, "legacy");
         await reopened.Manager.LoadAsync().WaitAsync(LoopbackNode.Timeout);
         var saved = Assert.Single(reopened.Manager.Meshes);
-        AssertFilters(saved, true, true);
+        AssertFilters(saved, predatesAllFilters, true);
+        Assert.False(saved.Filters.IncludeGitDirectory);
         Assert.Equal(meshId, saved.MeshId);
         await reopened.Manager.ReopenAsync(saved).WaitAsync(LoopbackNode.Timeout);
-        AssertFilters(reopened.Manager.Active!, true, true);
+        AssertFilters(reopened.Manager.Active!, predatesAllFilters, true);
+        Assert.False(reopened.Manager.Active!.Filters.IncludeGitDirectory);
     }
 
     [Fact]

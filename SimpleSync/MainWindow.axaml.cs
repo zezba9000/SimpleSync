@@ -86,6 +86,13 @@ public partial class MainWindow : Window
         await _model.SetFiltersAsync(ignoreHidden: enabled);
     }
 
+    private async void IncludeGitDirectoryClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox box || box.IsChecked is not bool enabled) return;
+        box.SetCurrentValue(CheckBox.IsCheckedProperty, _model.IncludeGitDirectory);
+        await _model.SetFiltersAsync(includeGitDirectory: enabled);
+    }
+
     private async void CopyClicked(object? sender, RoutedEventArgs e)
     {
         if (!_model.CanCopy) return;

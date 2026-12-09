@@ -15,6 +15,11 @@ namespace SimpleSync.Networking;
 internal sealed record Packet(string Type)
 {
     public const string Hello = "SimpleSync/1";
+    // Older coordinators adopt an offered revision *before* replying. An enabled
+    // offer must use a greeting they reject, or they'd save its revision with
+    // the (unknown to them) Git setting silently stripped.
+    public const string GitDirectoryHello = "SimpleSync/2";
+    public const string GitDirectoryVersionError = "Update all connected devices to sync Git repository data (.git).";
     public string? Name { get; init; }
     public Guid MeshId { get; init; }
     public Guid ReplicaId { get; init; }
@@ -22,8 +27,10 @@ internal sealed record Packet(string Type)
     public bool SupportsAutoSync { get; init; }
     // Non-null in a hello from versions that can negotiate and enforce filtered inventories.
     public MeshFilters? Filters { get; init; }
+    public bool SupportsGitDirectory { get; init; }
     public bool? UseGitIgnore { get; init; }
     public bool? IgnoreHidden { get; init; }
+    public bool? IncludeGitDirectory { get; init; }
     public string[]? Paths { get; init; }
     public bool? AutoSync { get; init; }
     public long Revision { get; init; }

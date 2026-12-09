@@ -11,15 +11,19 @@ using SimpleSync.Core;
 
 namespace SimpleSync.Networking;
 
-internal sealed record Peer(Guid Id, string Name, PeerLink Link, bool SupportsAutoSync, bool SupportsFilters)
+internal sealed record Peer(Guid Id, string Name, PeerLink Link, bool SupportsAutoSync, bool SupportsFilters, bool SupportsGitDirectory)
 {
     public string Label => $"{Name} ({Link.Address})";
+
+    public static Peer FromHello(Packet hello, PeerLink link) =>
+        new(hello.ReplicaId, hello.Name!, link, hello.SupportsAutoSync, hello.Filters != null, hello.SupportsGitDirectory);
 }
 
 internal sealed class ConnectionManager : IAsyncDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly Dictionary<Guid, Peer> _peers = [];
+    private readonly HashSet<Peer> _joining = [];
     private readonly object _gate = new();
     private readonly HashSet<Task> _workers = [];
     private TcpListener? _listener;
@@ -29,6 +33,9 @@ internal sealed class ConnectionManager : IAsyncDisposable
     public Func<Peer, CancellationToken, Task>? ClientJoinedAsync { get; set; }
     public Func<Packet, CancellationToken, Task<MeshFilters>>? NegotiateFiltersAsync { get; set; }
     public Peer[] Peers { get { lock (_gate) return [.. _peers.Values.OrderBy(p => p.Id)]; } }
+    // A welcomed peer that hasn't sent "ready" yet cannot join a file round,
+    // but its capabilities already constrain changes to the agreed settings.
+    public Peer[] FilterParticipants { get { lock (_gate) return [.. _peers.Values, .. _joining]; } }
     public int Port => ((IPEndPoint)_listener!.LocalEndpoint).Port;
 
     public void Bind(int port)
@@ -61,6 +68,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
 
     private async Task WelcomeAsync(PeerLink link, Packet welcome, Func<Peer, Packet, Stream, CancellationToken, Task> handle)
     {
+        Peer? peer = null;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
@@ -73,8 +81,14 @@ internal sealed class ConnectionManager : IAsyncDisposable
                     timeout.Token).ConfigureAwait(false);
                 return;
             }
-            var peer = new Peer(hello.ReplicaId, hello.Name!, link, hello.SupportsAutoSync, hello.Filters != null);
+            peer = Peer.FromHello(hello, link);
             if (peer.Id == welcome.ReplicaId) throw new InvalidDataException("Cannot connect a replica to itself.");
+            lock (_gate)
+            {
+                if (_peers.ContainsKey(peer.Id) || _joining.Any(p => p.Id == peer.Id))
+                    throw new InvalidDataException("This replica is already connected.");
+                _joining.Add(peer);
+            }
             if (NegotiateFiltersAsync != null)
             {
                 try { welcome = welcome with { Filters = await NegotiateFiltersAsync(hello, timeout.Token).ConfigureAwait(false) }; }
@@ -94,7 +108,11 @@ internal sealed class ConnectionManager : IAsyncDisposable
         {
             Trace.TraceInformation("mesh.handshake.end peer={0} reason={1}", link.Address, ex.Message);
         }
-        finally { link.Close(); }
+        finally
+        {
+            if (peer != null) lock (_gate) _joining.Remove(peer);
+            link.Close();
+        }
     }
 
     public async Task<(Packet Welcome, Peer Host)> DialAsync(IPEndPoint endpoint, Packet hello)
@@ -107,23 +125,36 @@ internal sealed class ConnectionManager : IAsyncDisposable
             await socket.ConnectAsync(endpoint.Address, endpoint.Port, timeout.Token).ConfigureAwait(false);
             var link = new PeerLink(socket);
             await link.SendAsync(hello, timeout.Token).ConfigureAwait(false);
-            Packet reply = await link.ReadAsync(timeout.Token, 4096).ConfigureAwait(false);
+            Packet reply;
+            try { reply = await link.ReadAsync(timeout.Token, 4096).ConfigureAwait(false); }
+            catch (IOException) when (hello.Type == Packet.GitDirectoryHello)
+            {
+                throw new IOException("Host closed the handshake. " + Packet.GitDirectoryVersionError);
+            }
             if (reply.Type == "error") throw new InvalidDataException(reply.Message ?? "Host rejected the connection.");
             ValidateHello(reply);
             if (reply.MeshId == Guid.Empty || hello.MeshId != Guid.Empty && hello.MeshId != reply.MeshId)
                 throw new InvalidDataException("Host mesh ID does not match the saved mesh.");
+            if (hello.Filters is { IncludeGitDirectory: true } && !reply.SupportsGitDirectory)
+                throw new InvalidOperationException(Packet.GitDirectoryVersionError);
+            if (hello.MeshId != Guid.Empty && hello.Filters is { } offered && reply.Filters is { } agreed &&
+                offered.IncludeGitDirectory != agreed.IncludeGitDirectory && !agreed.IsNewerThan(offered))
+                throw new InvalidDataException("Host did not acknowledge the saved Git repository setting.");
             if (reply.Filters == null && hello.Filters is { Enabled: true })
                 throw new InvalidOperationException("The host must be updated to support this folder’s ignore settings.");
-            return (reply, new Peer(reply.ReplicaId, reply.Name!, link, reply.SupportsAutoSync, reply.Filters != null));
+            return (reply, Peer.FromHello(reply, link));
         }
         catch { socket.Dispose(); throw; }
     }
 
     private static void ValidateHello(Packet packet)
     {
-        if (packet.Type != Packet.Hello || packet.ReplicaId == Guid.Empty || string.IsNullOrWhiteSpace(packet.Name)
+        if (packet.Type is not (Packet.Hello or Packet.GitDirectoryHello) || packet.ReplicaId == Guid.Empty || string.IsNullOrWhiteSpace(packet.Name)
             || packet.Name.Length > 255 || packet.Name.Any(char.IsControl))
             throw new InvalidDataException("Invalid SimpleSync handshake.");
+        if (packet.SupportsGitDirectory && packet.Filters == null ||
+            !packet.SupportsGitDirectory && (packet.Type == Packet.GitDirectoryHello || packet.Filters is { IncludeGitDirectory: true }))
+            throw new InvalidDataException(Packet.GitDirectoryVersionError);
     }
 
     public void StartClient(Peer host, Func<Peer, Packet, Stream, CancellationToken, Task> handle)
@@ -140,6 +171,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
     {
         lock (_gate)
         {
+            _joining.Remove(peer);
             if (!_peers.TryAdd(peer.Id, peer)) throw new IOException("This replica is already connected.");
         }
         try

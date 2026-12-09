@@ -9,12 +9,12 @@ using System.Threading.Tasks;
 
 namespace SimpleSync.Core;
 
-public sealed record MeshFilters(bool UseGitIgnore = true, bool IgnoreHidden = true)
+public sealed record MeshFilters(bool UseGitIgnore = true, bool IgnoreHidden = true, bool IncludeGitDirectory = false)
 {
     // Independent of the file checkpoint: changing a setting is not a successful sync.
     public long Revision { get; init; }
     public Guid Writer { get; init; }
-    internal bool Enabled => UseGitIgnore || IgnoreHidden;
+    internal bool Enabled => UseGitIgnore || IgnoreHidden || IncludeGitDirectory;
     internal bool IsNewerThan(MeshFilters other) => Revision > other.Revision ||
         (Revision == other.Revision && Writer.CompareTo(other.Writer) > 0);
 }

@@ -5,12 +5,14 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using GitEntry = SimpleSync.Core.GitDirectoryPolicy.Entry;
 
 namespace SimpleSync.Core;
 
 public sealed class MeshFiles(string root)
 {
     private readonly string _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+    private bool IsGitRoot => GitDirectoryPolicy.IsGitName(Path.GetFileName(_root));
 
     public async Task<FileEntry[]> ScanAsync(CancellationToken ct) =>
         (await ScanAsync(new MeshFilters(false, false), ct).ConfigureAwait(false)).Files;
@@ -22,16 +24,17 @@ public sealed class MeshFiles(string root)
         var names = new MeshPaths.NameTree();
         var scopes = new Dictionary<string, MeshFilterSnapshot.Scope>(StringComparer.Ordinal);
         var excluded = new HashSet<string>(StringComparer.Ordinal);
-        var pending = new Stack<(string Directory, MeshFilterSnapshot.Scope? ParentRules)>();
-        pending.Push(("", null));
+        GitEntry rootPolicy = settings.IncludeGitDirectory && IsGitRoot ? GitEntry.Root : GitEntry.Outside;
+        var pending = new Stack<(string Directory, MeshFilterSnapshot.Scope? ParentRules, GitEntry Git)>();
+        pending.Push(("", null, rootPolicy));
         while (pending.TryPop(out var next))
         {
             ct.ThrowIfCancellationRequested();
-            var (prefix, scope) = next;
+            var (prefix, scope, git) = next;
             using MeshDirectory? child = prefix.Length == 0 ? null : rootDir.Descend(prefix, create: false);
             MeshDirectory dir = child ?? rootDir;
             const string ignoreFile = ".gitignore";
-            if (settings.UseGitIgnore && dir.GetKind(ignoreFile) == MeshDirectory.Kind.File &&
+            if (git == GitEntry.Outside && settings.UseGitIgnore && dir.GetKind(ignoreFile) == MeshDirectory.Kind.File &&
                 dir.Names().Contains(ignoreFile, StringComparer.Ordinal))
             {
                 // Only an actual, literal, regular .gitignore supplies rules.
@@ -55,10 +58,13 @@ public sealed class MeshFiles(string root)
                 }
                 if (MeshPaths.IsBackup(name))
                     throw new IOException($"Unfinished sync in '{prefix}/{name}'. Inspect its original file before syncing again.");
-                if (settings.IgnoreHidden && name[0] == '.') continue;
                 string path = prefix.Length == 0 ? name : prefix + "/" + name;
                 bool directory = entry.Kind == MeshDirectory.Kind.Directory;
-                if ((settings.IgnoreHidden && entry.Hidden) || scope?.Excludes(path, directory) == true)
+                GitEntry childGit = settings.IncludeGitDirectory ? GitDirectoryPolicy.Child(git, name, directory) : GitEntry.Outside;
+                if (childGit == GitEntry.File && entry.Kind == MeshDirectory.Kind.Other) childGit = GitEntry.Excluded;
+                if (childGit == GitEntry.Outside && settings.IgnoreHidden && name[0] == '.') continue;
+                if (childGit == GitEntry.Excluded || (childGit == GitEntry.Outside &&
+                    ((settings.IgnoreHidden && entry.Hidden) || scope?.Excludes(path, directory) == true)))
                 {
                     // Remember the observed type's exclusion even for a remote
                     // candidate of a different type at (or beneath) this name.
@@ -70,7 +76,7 @@ public sealed class MeshFiles(string root)
                 switch (entry.Kind)
                 {
                     case MeshDirectory.Kind.Directory:
-                        pending.Push((path, scope));
+                        pending.Push((path, scope, childGit));
                         break;
                     case MeshDirectory.Kind.File:
                         using (FileStream file = dir.OpenFile(name))
@@ -85,8 +91,31 @@ public sealed class MeshFiles(string root)
             dir.VerifyBinding();
         }
         files.Sort(static (a, b) => string.CompareOrdinal(a.Path, b.Path));
-        return (files.ToArray(), new MeshFilterSnapshot(settings.IgnoreHidden, scopes, excluded));
+        return (files.ToArray(), new MeshFilterSnapshot(settings, rootPolicy, scopes, excluded));
     }, ct);
+
+    // Git requires these two directories even when all refs are in packed-refs
+    // or an unborn branch has no objects yet. Normal mesh manifests contain only files.
+    internal void EnsureGitLayout(IEnumerable<FileEntry> verified, CancellationToken ct)
+    {
+        foreach (var file in verified)
+        {
+            string path = file.Path;
+            if (path == "HEAD" ? !IsGitRoot : !path.EndsWith("/HEAD", StringComparison.Ordinal)) continue;
+            if (path != "HEAD")
+            {
+                var parent = path.AsSpan(0, path.Length - "/HEAD".Length);
+                if (!GitDirectoryPolicy.IsGitName(parent[(parent.LastIndexOf('/') + 1)..])) continue;
+            }
+            ct.ThrowIfCancellationRequested();
+            using var root = MeshDirectory.OpenRoot(_root);
+            using var sub = OpenParent(root, path, create: false, out _);
+            var git = sub ?? root;
+            using var objects = git.Descend("objects", create: true);
+            using var refs = git.Descend("refs", create: true);
+            git.VerifyBinding();
+        }
+    }
 
     public async Task SendAsync(FileEntry entry, Stream destination, CancellationToken ct)
     {
@@ -107,7 +136,10 @@ public sealed class MeshFiles(string root)
         CheckCurrent(dir, name, entry);
     }
 
-    public async Task ReceiveAsync(FileEntry entry, FileEntry? expected, Stream source, CancellationToken ct)
+    public Task ReceiveAsync(FileEntry entry, FileEntry? expected, Stream source, CancellationToken ct) =>
+        ReceiveAsync(entry, expected, source, ct, false);
+
+    internal async Task ReceiveAsync(FileEntry entry, FileEntry? expected, Stream source, CancellationToken ct, bool includeGitDirectory)
     {
         MeshPaths.Validate(entry);
         ArgumentNullException.ThrowIfNull(source);
@@ -142,7 +174,7 @@ public sealed class MeshFiles(string root)
             if (expected is null)
                 dir.MoveExclusive(stage, name);
             else
-                ChangeExisting(dir, name, expected, stage);
+                ChangeExisting(dir, name, expected, stage, includeGitDirectory);
             ownStage = false;
         }
         finally
@@ -152,7 +184,9 @@ public sealed class MeshFiles(string root)
         }
     }
 
-    public Task DeleteAsync(FileEntry expected, CancellationToken ct) => Task.Run(() =>
+    public Task DeleteAsync(FileEntry expected, CancellationToken ct) => DeleteAsync(expected, ct, false);
+
+    internal Task DeleteAsync(FileEntry expected, CancellationToken ct, bool includeGitDirectory) => Task.Run(() =>
     {
         MeshPaths.Validate(expected);
         ct.ThrowIfCancellationRequested();
@@ -161,7 +195,7 @@ public sealed class MeshFiles(string root)
         MeshDirectory dir = sub ?? rootDir;
         CheckCurrent(dir, name, expected);
         dir.VerifyBinding();
-        ChangeExisting(dir, name, expected, stage: null);
+        ChangeExisting(dir, name, expected, stage: null, includeGitDirectory);
     }, ct);
 
     private static MeshDirectory? OpenParent(MeshDirectory root, string path, bool create, out string name)
@@ -200,7 +234,7 @@ public sealed class MeshFiles(string root)
     // different file. Claim by rename, validate what was actually claimed, and
     // publish with a no-replace rename. If another creator wins, never overwrite
     // them, not even during rollback. The backup retains the original basename.
-    private static void ChangeExisting(MeshDirectory dir, string name, FileEntry expected, string? stage)
+    private void ChangeExisting(MeshDirectory dir, string name, FileEntry expected, string? stage, bool includeGitDirectory)
     {
         string backupName = MeshPaths.BackupName();
         bool ownBackup = false;
@@ -220,7 +254,10 @@ public sealed class MeshFiles(string root)
                 // Unix permits writers to keep using the old inode after a
                 // rename. Catch edits through such handles during publication.
                 Check(original, expected);
-                backup.Unlink(name);
+                // Git for Windows marks its immutable objects read-only. Repacking on
+                // a peer retires these files; unlink only our already-verified backup.
+                backup.Unlink(name, ignoreReadOnly: OperatingSystem.IsWindows() && includeGitDirectory &&
+                    GitDirectoryPolicy.IsObjectFile(expected.Path, IsGitRoot));
                 claimed = false;
             }
             catch (Exception failure)

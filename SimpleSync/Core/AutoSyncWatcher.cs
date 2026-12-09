@@ -16,7 +16,7 @@ internal sealed class AutoSyncWatcher : IAsyncDisposable
     private readonly Func<long, CancellationToken, Task> _reconcile;
     private readonly Func<long, Exception, Task> _watchFailed;
     private readonly Action<string> _report;
-    private readonly Func<string, bool> _ignore;
+    private readonly Func<string, WatcherChangeTypes, bool> _ignore;
     private readonly object _gate = new();
     private readonly Channel<long> _dirty = Channel.CreateBounded<long>(new BoundedChannelOptions(1)
     {
@@ -32,7 +32,7 @@ internal sealed class AutoSyncWatcher : IAsyncDisposable
     private long _version;
 
     public AutoSyncWatcher(string folder, Func<long, CancellationToken, Task> reconcile,
-        Func<long, Exception, Task> watchFailed, Action<string> report, Func<string, bool> ignore)
+        Func<long, Exception, Task> watchFailed, Action<string> report, Func<string, WatcherChangeTypes, bool> ignore)
     {
         _folder = folder;
         _reconcile = reconcile;
@@ -86,7 +86,7 @@ internal sealed class AutoSyncWatcher : IAsyncDisposable
 
     private void OnChange(object sender, FileSystemEventArgs e)
     {
-        bool Ignored(string? name) => IsInternal(name) || (name != null && _ignore(name.Replace(Path.DirectorySeparatorChar, '/')));
+        bool Ignored(string? name) => IsInternal(name) || (name != null && _ignore(name.Replace(Path.DirectorySeparatorChar, '/'), e.ChangeType));
         if (Ignored(e.Name) && (e is not RenamedEventArgs rename || Ignored(rename.OldName))) return;
         lock (_gate)
         {
