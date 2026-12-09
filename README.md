@@ -16,6 +16,8 @@ dotnet test SimpleSync.slnx
 3. Choose **Sync now** on any connected device. The coordinator compares all participating folders and streams only changed files.
 4. To change hosts, stop the session and choose **Host here** on a saved replica. Other devices can select their saved folder and join its new address. The original host can be offline, or rejoin as a client later.
 
+To remove a mesh from this device, stop the session, select it under **Saved meshes**, then choose **Delete mesh…** and confirm. This removes its local settings and sync history, not the folder, its files, or the mesh on other devices.
+
 ## Publish a desktop build
 
 Run `.\build.bat` on Windows or `./build.sh` on macOS/Linux. With no argument, either script publishes all six self-contained Release builds under `artifacts/publish/<runtime-id>/`. The target machine doesn't need a separate .NET runtime.

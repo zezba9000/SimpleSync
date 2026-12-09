@@ -52,7 +52,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public bool CanConnect => Ready && !IsActive;
     public bool CanHost => CanConnect && !InvalidPort;
     public bool CanJoin => CanConnect && HasEndpoint(JoinEndpoint);
-    public bool CanReopen => CanConnect && SelectedSaved is not null;
+    public bool CanUseSaved => CanConnect && SelectedSaved is not null;
     public bool CanHostSaved => CanHost && SelectedSaved is not null;
     public bool CanJoinSaved => CanJoin && SelectedSaved is not null;
     public bool CanStop => _loaded && !_closing && !_working && IsActive;
@@ -97,7 +97,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
             if (ReferenceEquals(_selectedSaved, value)) return;
             _selectedSaved = value;
             Notify();
-            Notify(nameof(CanReopen));
+            Notify(nameof(CanUseSaved));
             Notify(nameof(CanHostSaved));
             Notify(nameof(CanJoinSaved));
         }
@@ -157,15 +157,23 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
 
     public Task ReloadAsync() => CanConnect ? RunAsync(_manager.LoadAsync, "Refreshing saved meshes…") : Task.CompletedTask;
 
-    public Task ReopenAsync()
+    public Task ReopenAsync() => WithSavedMeshAsync(_manager.ReopenAsync, "Reopening mesh…");
+
+    public Task DeleteSavedAsync() => WithSavedMeshAsync(async mesh =>
     {
-        if (!CanReopen || SelectedSaved is not { } choice) return Task.CompletedTask;
+        await _manager.DeleteAsync(mesh);
+        _notice = $"Removed {mesh.Name} from this device. Folder contents were not changed.";
+    }, "Deleting saved mesh…");
+
+    private Task WithSavedMeshAsync(Func<MeshSettings, Task> action, string activity)
+    {
+        if (!CanUseSaved || SelectedSaved is not { } choice) return Task.CompletedTask;
         return RunAsync(() =>
         {
             var mesh = _manager.Meshes.FirstOrDefault(x => x.Folder == choice.Detail)
                 ?? throw new InvalidOperationException("This mesh is no longer saved.");
-            return _manager.ReopenAsync(mesh);
-        }, $"Reopening {choice.Detail}…");
+            return action(mesh);
+        }, activity);
     }
 
     public Task StopAsync() => CanStop ? RunAsync(_manager.StopAsync, "Stopping mesh…") : Task.CompletedTask;
@@ -352,7 +360,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         Notify(nameof(CanConnect));
         Notify(nameof(CanHost));
         Notify(nameof(CanJoin));
-        Notify(nameof(CanReopen));
+        Notify(nameof(CanUseSaved));
         Notify(nameof(CanHostSaved));
         Notify(nameof(CanJoinSaved));
         Notify(nameof(CanCopy));

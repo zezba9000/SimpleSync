@@ -70,6 +70,17 @@ internal sealed class MeshStore(string directory)
         return File.Exists(path) ? await ReadAsync(path).ConfigureAwait(false) : null;
     }
 
+    public async Task DeleteAsync(MeshSettings mesh)
+    {
+        // Lock the saved association, not the sync root: the folder might be
+        // offline or gone, or another instance might currently be syncing it.
+        using FileStream lease = LockFolder(mesh.Folder);
+        MeshSettings? current = await FindAsync(mesh.Folder).ConfigureAwait(false);
+        if (current != null && (current.MeshId != mesh.MeshId || current.ReplicaId != mesh.ReplicaId))
+            throw new InvalidOperationException("This folder now belongs to a different replica. Refresh the mesh list.");
+        File.Delete(Key(mesh.Folder) + ".json");
+    }
+
     private static async Task<MeshSettings> ReadAsync(string path)
     {
         using FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
@@ -83,7 +94,10 @@ internal sealed class MeshStore(string directory)
         if (Directory.Exists(_directory))
         {
             foreach (string path in Directory.EnumerateFiles(_directory, "*.json"))
-                result.Add(await ReadAsync(path).ConfigureAwait(false));
+            {
+                try { result.Add(await ReadAsync(path).ConfigureAwait(false)); }
+                catch (FileNotFoundException) { } // Another instance removed the mesh during enumeration.
+            }
         }
         return result;
     }

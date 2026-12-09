@@ -109,8 +109,25 @@
                                         <Button Content="Host here" Click="HostSavedClicked" IsEnabled="{Binding CanHostSaved}" Margin="0,0,8,4"/>
                                         <Button Content="Join at address" Click="JoinSavedClicked" IsEnabled="{Binding CanJoinSaved}" Margin="0,0,0,4"/>
                                     </WrapPanel>
-                                    <Button Content="Reopen last role" Click="ReopenClicked" IsEnabled="{Binding CanReopen}"
-                                            ToolTip.Tip="Use this folder’s previous host settings or its last host address."/>
+                                    <WrapPanel>
+                                        <Button Content="Reopen last role" Click="ReopenClicked" IsEnabled="{Binding CanUseSaved}"
+                                                Margin="0,0,8,4" ToolTip.Tip="Use this folder’s previous host settings or its last host address."/>
+                                        <Button x:Name="DeleteMeshButton" Content="Delete mesh…" IsEnabled="{Binding CanUseSaved}" Margin="0,0,0,4">
+                                            <Button.Flyout>
+                                                <Flyout>
+                                                    <StackPanel Width="284" Spacing="8">
+                                                        <TextBlock Classes="label" Text="Delete this saved mesh?"/>
+                                                        <TextBlock Text="{Binding SelectedSaved.Detail}" TextWrapping="Wrap"/>
+                                                        <TextBlock Classes="hint" Text="This removes the saved settings and sync history from this device. Your files and other devices are unchanged."/>
+                                                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                                            <Button Content="Cancel" Click="CancelDeleteClicked"/>
+                                                            <Button Content="Delete saved mesh" Click="DeleteSavedClicked"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Flyout>
+                                            </Button.Flyout>
+                                        </Button>
+                                    </WrapPanel>
                                 </StackPanel>
                                 <Button Content="Refresh list" Click="RefreshClicked" IsEnabled="{Binding CanConnect}"/>
                             </StackPanel>

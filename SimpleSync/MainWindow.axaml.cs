@@ -49,6 +49,14 @@ public partial class MainWindow : Window
         => await _model.JoinAsync(() => PickFolderAsync("Choose the local folder to sync"));
 
     private async void ReopenClicked(object? sender, RoutedEventArgs e) => await _model.ReopenAsync();
+    private void CancelDeleteClicked(object? sender, RoutedEventArgs e) => DeleteMeshButton.Flyout?.Hide();
+
+    private async void DeleteSavedClicked(object? sender, RoutedEventArgs e)
+    {
+        DeleteMeshButton.Flyout?.Hide();
+        await _model.DeleteSavedAsync();
+    }
+
     private async void HostSavedClicked(object? sender, RoutedEventArgs e) => await _model.HostSavedAsync();
     private async void JoinSavedClicked(object? sender, RoutedEventArgs e) => await _model.JoinSavedAsync();
     private async void RefreshClicked(object? sender, RoutedEventArgs e) => await _model.ReloadAsync();

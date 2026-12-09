@@ -49,6 +49,20 @@ public sealed class MeshManager : IAsyncDisposable
         => StartAsync(mesh.Folder, mesh.HostEndpoint == null ? null : ParseEndpoint(mesh.HostEndpoint),
             mesh.Port, mesh.EnableNat, mesh.Discovery, mesh.MeshId);
 
+    public async Task DeleteAsync(MeshSettings mesh)
+    {
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_session != null) throw new InvalidOperationException("Stop the session before deleting a saved mesh.");
+            await _store.DeleteAsync(mesh).ConfigureAwait(false);
+            _meshes = [.. _meshes.Where(m => !MeshStore.FolderComparer.Equals(m.Folder, mesh.Folder))];
+            Notify();
+        }
+        finally { _lifecycle.Release(); }
+    }
+
     private static IPEndPoint ParseEndpoint(string value)
     {
         if (!IPEndPoint.TryParse(value.Trim(), out IPEndPoint? endpoint) || endpoint.Port == 0)
