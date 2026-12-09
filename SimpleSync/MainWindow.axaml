@@ -4,6 +4,7 @@
         x:Class="SimpleSync.MainWindow"
         x:DataType="vm:MainWindowViewModel" x:CompileBindings="True"
         Width="940" Height="655" MinWidth="690" MinHeight="480"
+        WindowStartupLocation="CenterScreen" Icon="/Assets/SimpleSync.png"
         Title="SimpleSync">
     <Window.Styles>
         <Style Selector="Border.card">

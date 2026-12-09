@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>SimpleSync</title>
+  <defs>
+    <linearGradient id="tile" x2="0.85" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#1b666b"/>
+      <stop offset="1" stop-color="#10383f"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#tile)"/>
+  <path fill="#f3fffc" d="M13 31a15 15 0 0 1 15-15h9v-4a1 1 0 0 1 1.65-.76l10 8.5a1 1 0 0 1 0 1.52l-10 8.5A1 1 0 0 1 37 29v-5h-9a7 7 0 0 0-7 7v2h-8z"/>
+  <path fill="#67e5c4" transform="rotate(180 32 32)" d="M13 31a15 15 0 0 1 15-15h9v-4a1 1 0 0 1 1.65-.76l10 8.5a1 1 0 0 1 0 1.52l-10 8.5A1 1 0 0 1 37 29v-5h-9a7 7 0 0 0-7 7v2h-8z"/>
+</svg>

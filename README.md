@@ -16,6 +16,16 @@ dotnet test SimpleSync.slnx
 3. Choose **Sync now** on any connected device. The coordinator compares all participating folders and streams only changed files.
 4. To change hosts, stop the session and choose **Host here** on a saved replica. Other devices can select their saved folder and join its new address. The original host can be offline, or rejoin as a client later.
 
+## Publish a desktop build
+
+Run `.\build.bat` on Windows or `./build.sh` on macOS/Linux. With no argument, either script publishes all six self-contained Release builds under `artifacts/publish/<runtime-id>/`. The target machine doesn't need a separate .NET runtime.
+
+- `win` publishes `win-x64` and `win-x86`.
+- `mac` publishes `osx-arm64` (Apple Silicon) and `osx-x64` (Intel).
+- `linux` publishes `linux-x64` and `linux-arm64`.
+
+Pass a family or a single runtime ID to build less: `.\build.bat win-x86` or `./build.sh mac`. Distribute the whole output folder on Windows/Linux, or the `SimpleSync.app` bundle on macOS. Launch `SimpleSync.exe`, `SimpleSync`, or the `.app`, respectively. If copying from Windows strips Unix execute permissions, run `chmod +x SimpleSync` on Linux or `chmod +x SimpleSync.app/Contents/MacOS/SimpleSync` on macOS. The scripts do not sign or notarize releases.
+
 ## What survives a host change?
 
 Every participating device saves the same mesh ID, successful UTC sync time, file manifest, and history of deleted paths. Reopening or switching roles doesn't reset these. When an older replica returns, the coordinator uses the newest available checkpoint, even if a joining client supplies it. Connecting alone never marks a folder as up to date.
