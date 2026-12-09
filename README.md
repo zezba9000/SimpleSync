@@ -44,7 +44,7 @@ This copies files, not Git transactions: sync one writer at a time for the same 
 
 ## Publish a desktop build
 
-Run `.\build.bat` on Windows or `./build.sh` on macOS/Linux. With no argument, either script publishes all six self-contained Release builds under `artifacts/publish/<runtime-id>/`. The target machine doesn't need a separate .NET runtime.
+Run `.\publish.bat` on Windows or `./publish.sh` on macOS/Linux (`build.bat` and `build.sh` still work). With no argument, either script publishes all six self-contained Release builds under `artifacts/publish/<runtime-id>/`. The included .NET runtime is trimmed and debug symbol files are omitted. The target machine doesn't need a separate .NET runtime.
 
 - `win` publishes `win-x64` and `win-x86`.
 - `mac` publishes `osx-arm64` (Apple Silicon) and `osx-x64` (Intel).

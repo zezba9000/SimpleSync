@@ -8,6 +8,8 @@
     <ApplicationIcon>Assets/SimpleSync.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <Import Project="../../SimpleUpdate/tools/TrimmedPublish.props" Condition="'$(PublishTrimmed)' == 'true'" />
+
   <ItemGroup>
     <ProjectReference Include="../../SimpleUpdate/SimpleUpdate/SimpleUpdate.csproj" />
     <Compile Include="../../SimpleUpdate/integrations/Avalonia/UpdateButton.cs" Link="Updates/UpdateButton.cs" />

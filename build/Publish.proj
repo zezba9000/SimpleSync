@@ -18,7 +18,7 @@
     <Error Condition="'@(Selected)' == ''" Text="Choose all, win, mac, linux, or one runtime: @(Supported, ', ')." />
     <Message Importance="high" Text="Publishing @(Selected, ', ') to artifacts/publish/" />
     <!-- Each RID gets a separate restore and publish, sequentially, even across host OSes. -->
-    <Exec Command="dotnet publish &quot;$(App)/SimpleSync.csproj&quot; -c Release -r %(Selected.Identity) --self-contained true -p:DebugType=None -o &quot;$(PublishRoot)/%(Selected.Identity)%(Selected.BundlePath)&quot;" />
+    <Exec Command="dotnet publish &quot;$(App)/SimpleSync.csproj&quot; -c Release -r %(Selected.Identity) --self-contained true -p:PublishTrimmed=true -o &quot;$(PublishRoot)/%(Selected.Identity)%(Selected.BundlePath)&quot;" />
     <Copy Condition="'%(Selected.Family)' == 'mac'" SourceFiles="$(MSBuildThisFileDirectory)Info.plist"
           DestinationFiles="$(PublishRoot)/%(Selected.Identity)/SimpleSync.app/Contents/Info.plist" />
     <Copy Condition="'%(Selected.Family)' == 'mac'" SourceFiles="$(App)/Assets/SimpleSync.icns"
