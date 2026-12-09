@@ -1,11 +1,99 @@
+using System;
+using System.Diagnostics;
+using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using SimpleSync.ViewModels;
 
 namespace SimpleSync;
 
 public partial class MainWindow : Window
 {
+    private readonly MainWindowViewModel _model = new();
+    private bool _closeStarted, _released;
+
     public MainWindow()
     {
         InitializeComponent();
+        DataContext = _model;
+    }
+
+    protected override async void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        if (!Design.IsDesignMode) await _model.InitializeAsync();
+    }
+
+    private async Task<string?> PickFolderAsync(string title)
+    {
+        if (!StorageProvider.CanPickFolder)
+            throw new NotSupportedException("A local folder picker is unavailable on this device.");
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false
+        });
+        if (folders.Count == 0) return null;
+        using var folder = folders[0];
+        return folder.TryGetLocalPath()
+            ?? throw new InvalidOperationException("Choose a folder on the local filesystem.");
+    }
+
+    private async void HostClicked(object? sender, RoutedEventArgs e)
+        => await _model.HostAsync(() => PickFolderAsync("Choose a folder to host"));
+
+    private async void JoinClicked(object? sender, RoutedEventArgs e)
+        => await _model.JoinAsync(() => PickFolderAsync("Choose the local folder to sync"));
+
+    private async void ReopenClicked(object? sender, RoutedEventArgs e) => await _model.ReopenAsync();
+    private async void HostSavedClicked(object? sender, RoutedEventArgs e) => await _model.HostSavedAsync();
+    private async void JoinSavedClicked(object? sender, RoutedEventArgs e) => await _model.JoinSavedAsync();
+    private async void RefreshClicked(object? sender, RoutedEventArgs e) => await _model.ReloadAsync();
+    private async void StopClicked(object? sender, RoutedEventArgs e) => await _model.StopAsync();
+    private async void SyncClicked(object? sender, RoutedEventArgs e) => await _model.SyncAsync();
+
+    private async void CopyClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!_model.CanCopy) return;
+        try
+        {
+            var clipboard = Clipboard ?? throw new NotSupportedException("Clipboard unavailable. Select the address and copy it manually.");
+            await clipboard.SetTextAsync(_model.Endpoint);
+        }
+        catch (Exception ex) { _model.ShowError(ex.Message); }
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.Cancel || _released) return;
+        // Keep the desktop dispatcher alive until sockets and port mappings are released.
+        e.Cancel = true;
+        if (_closeStarted) return;
+        _closeStarted = true;
+        _ = ReleaseAndCloseAsync();
+    }
+
+    private async Task ReleaseAndCloseAsync()
+    {
+        await ReleaseAsync();
+        _released = true;
+        // Disposal may complete synchronously: finish the first Closing event before retrying.
+        Dispatcher.UIThread.Post(Close);
+    }
+
+    protected override async void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        if (!_closeStarted) await ReleaseAsync();
+    }
+
+    private async Task ReleaseAsync()
+    {
+        try { await _model.DisposeAsync(); }
+        catch (Exception ex) { Trace.TraceError("Mesh cleanup failed: {0}", ex); }
     }
 }

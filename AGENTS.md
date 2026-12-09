@@ -4,10 +4,10 @@
 
 SimpleSync is a cross-platform peer-to-peer file synchronization application. It creates **meshes** of devices that sync the contents of a shared folder using a host/client TCP model.
 
-- **Host** selects a local folder that becomes the mesh root.
-- **Clients** connect to that host (locally via discovery or over the internet via IP:Port).
+- **Any replica can host.** Host and client describe the current TCP session, not permanent ownership. One participant listens and coordinates that session; the others connect to it. The original host need not be online.
+- **Every replica** selects its own local folder. A new folder can create a mesh or join one via LAN discovery or IP:Port. A saved folder can host the same mesh or join a different coordinator for it.
 - Once connected, any participant can trigger a full mesh sync.
-- Sync uses **newer-file-wins** based on file timestamps, with a last-sync timestamp used to correctly resolve deletions that occurred while peers were offline.
+- Sync uses **newer-file-wins** for live files. Each participant persists the same successful UTC checkpoint and manifest. When checkpoints differ, reconciliation uses the latest available history, regardless of which device is hosting.
 
 **Target platforms:** Windows, macOS, Linux  
 **Tech stack:** C# + Avalonia UI
@@ -15,21 +15,19 @@ SimpleSync is a cross-platform peer-to-peer file synchronization application. It
 ## Core Concepts
 
 ### Mesh
-A mesh is tied to a specific folder path on each machine.
-- The host owns the mesh and listens for connections.
-- Clients remember the host endpoint associated with that local folder so they can rejoin later.
-- Mesh metadata (last sync time, known peers, settings) is persisted per mesh.
+A logical mesh has a stable mesh ID; its replica on each machine is tied to a local folder and has its own replica ID.
+- Starting a saved folder as host preserves its identity, name, and sync history. Hosting is an explicit action, not an automatic election.
+- The last role/endpoint is a convenience for reopening, not the mesh identity. A saved folder can join any host presenting its mesh ID; reject a different mesh before changing the association.
+- Persist mesh metadata on every participant, outside the shared folder.
 
 ### Discovery
-- **Local network:** TCP broadcast discovery so devices on the same LAN can find each other automatically.
+- **Local network:** UDP broadcast announcements so devices on the same LAN can find active hosts. TCP has no broadcast mode; sessions and transfers use TCP.
 - **Internet:** Manual connection using `IP:Port`. NAT port forwarding is handled by the provided `NATUtils` library.
 
 ### Sync Semantics
 - Files are compared by last-write timestamp. The newer version overwrites the older one.
 - **Deletion resolution:**  
-  Mesh settings store the timestamp of the last successful full sync.  
-  If a file is missing on one peer but present (and newer than the last sync time) on another peer, the file is restored rather than deleted.  
-  This prevents accidental permanent deletion when a peer was offline.
+  Keep the last successful full-sync time, its live file manifest, and previously synchronized path names (including deleted ones). An empty first-time folder is not evidence of deletion. An older replica's unchanged copy does not resurrect a recorded deletion. A file edited while offline after that replica's own checkpoint can still win, even if other replicas completed a sync in the meantime.
 
 ## Architecture
 
@@ -43,7 +41,7 @@ A mesh is tied to a specific folder path on each machine.
 │                  Application Core                       │
 │  - MeshManager (start/stop meshes, persistence)         │
 │  - SyncEngine (file comparison + transfer)              │
-│  - DiscoveryService (TCP broadcast)                     │
+│  - DiscoveryService (UDP announcements)                 │
 │  - ConnectionManager (host listener + client connects)  │
 └──────────┬──────────────────────┬───────────────────────┘
            │                      │
@@ -58,27 +56,27 @@ A mesh is tied to a specific folder path on each machine.
 | Component              | Responsibility |
 |------------------------|--------------|
 | `MeshManager`          | Create, load, save, and activate meshes. Associates folder paths with host endpoints. |
-| `DiscoveryService`     | TCP broadcast on local network for automatic peer discovery. |
+| `DiscoveryService`     | UDP broadcast on local network for automatic host discovery. |
 | `ConnectionManager`    | Host TCP listener + client outbound connections. Handles NAT-mapped ports. |
-| `SyncEngine`           | Compare file lists, decide transfers/deletes, perform file transfer, update last-sync timestamp. |
+| `SyncEngine` / `MeshSession` | Plan from all replica inventories and checkpoints; coordinate transfers, verification, and checkpoint persistence on every participant. |
 | `NATUtils`             | Provided library for opening router ports (UPnP or equivalent). |
 | `MeshSettings`         | Persisted per-mesh data: last sync UTC, known peers, NAT enabled flag, etc. |
 
 ## Networking Details
 
 ### Local Discovery
-- Periodic TCP broadcast (or directed broadcast) containing a lightweight announcement packet (mesh ID or host endpoint + friendly name).
+- Periodic IPv4 UDP broadcast containing a version, TCP listen port and friendly name. Use the sender address to construct the endpoint; check the mesh ID during the TCP handshake.
 - Peers that receive the announcement can optionally auto-connect or present the mesh for joining.
 
 ### Host Mode
-1. User selects a folder.
-2. If NAT is enabled in Settings, call `NATUtils` to map an external port.
-3. Start TCP listener on the chosen port.
+1. Select a new or existing mesh folder. Only a new mesh gets a new ID.
+2. Bind a TCP listener on the chosen port.
+3. If NAT is enabled in Settings, call `NATUtils` to map the actual listener port.
 4. Display `IP:Port` (external if NAT succeeded, local otherwise) as read-only text for manual sharing.
 
 ### Client Mode
 - Connect to a discovered or manually entered `IP:Port`.
-- On successful connection, associate the local folder with that host endpoint so the mesh can be reopened later.
+- On successful connection, remember the mesh ID and last host endpoint. Merely connecting does not advance the local checkpoint; the folder has not caught up yet.
 
 ### Internet Peers
 - NAT traversal is best-effort via the provided `NATUtils`.
@@ -87,22 +85,20 @@ A mesh is tied to a specific folder path on each machine.
 
 ## Sync Algorithm (High Level)
 
-1. Collect full file inventories from all connected peers (relative path + size + last-write UTC).
-2. Build a unified view using the **newest timestamp** as the winner for each path.
-3. Apply deletion logic:
-   - If a file is absent on a peer but its timestamp on another peer is **newer than the mesh’s last-sync time**, restore it.
-   - If the file was deleted after the last sync (or never existed on the winning side), delete it.
-4. Transfer only the files that differ.
-5. On successful completion of a full mesh sync, update the mesh’s `LastSyncTimeUtc` and persist it.
+1. Snapshot the session participants. Collect their current inventories (relative path, size, last-write UTC) **and their persisted checkpoints**, including the coordinator's. A peer joining mid-round participates in the next round.
+2. For each previously known path, use the most recent checkpoint that knows it as the reference for recorded deletions/restorations. Use each peer's own baseline to distinguish a new offline edit/deletion from an unchanged stale replica. Never use a coordinator's clock or missing file alone as proof of deletion.
+3. Resolve live versions by newest last-write UTC. For a newly missing previously shared file, propagate the deletion unless another copy is newer than the relevant baseline. New, previously unseen paths are merged even when their timestamps are old.
+4. Transfer only differing files, then verify every participating folder against the resulting manifest before publishing a checkpoint. Do not mark an offline peer current or advance time merely because it reconnected.
+5. After verification, persist the same new `LastSyncTimeUtc`, manifest and path history on each participant. Its time must exceed every input checkpoint, including one provided by a client whose clock was ahead. If checkpoint delivery is interrupted, replicas with older checkpoints reconcile again at the next full sync; a multi-device disk write is not atomic.
 
 ## Persistence
 
 Meshes are stored by their local folder path. Typical stored data per mesh:
 
 - Folder path (key)
-- Host endpoint (IP:Port) or null if this machine is the host
-- Last sync UTC timestamp
-- Friendly name / mesh ID
+- Last session's host endpoint (IP:Port), or null if this replica last hosted
+- Last successful full-sync UTC timestamp, live file manifest, and known path history
+- Friendly name, shared mesh ID, and local replica ID
 - NAT enabled preference
 - List of previously seen peers (optional)
 
@@ -120,7 +116,7 @@ Recommended high-level views:
 
 - **Main Window**
   - Mesh list / current mesh status
-  - “Start Mesh” (folder picker) / “Join Mesh” actions
+ - Host/join folder actions; reopen the last role or host/join a saved folder under the same mesh ID
   - Connected peers list
   - **Sync** button (enabled when ≥1 peer is connected)
   - Status / progress area
@@ -154,9 +150,9 @@ Recommended high-level views:
 
 When modifying or extending SimpleSync:
 
-1. Preserve the mesh-as-folder model and the last-sync timestamp deletion logic.
+1. Preserve the mesh-as-folder model, role-independent identity and replicated checkpoint history.
 2. Keep local discovery and NAT-assisted internet connection as first-class paths.
-3. Prefer changes that keep the host/client model simple and the sync algorithm predictable.
+3. Keep one coordinator per TCP session, but never require the original creator to be present or treat a host's checkpoint as inherently newer than a client's.
 4. Any new networking code should integrate with the existing `ConnectionManager` / `DiscoveryService` rather than bypassing them.
 5. UI changes should stay within Avalonia patterns already established in the project.
 

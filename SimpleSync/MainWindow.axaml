@@ -1,9 +1,166 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+        xmlns:vm="using:SimpleSync.ViewModels"
         x:Class="SimpleSync.MainWindow"
+        x:DataType="vm:MainWindowViewModel" x:CompileBindings="True"
+        Width="940" Height="655" MinWidth="690" MinHeight="480"
         Title="SimpleSync">
-    Welcome to Avalonia!
+    <Window.Styles>
+        <Style Selector="Border.card">
+            <Setter Property="Padding" Value="20"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="#66828E96"/>
+            <Setter Property="CornerRadius" Value="8"/>
+        </Style>
+        <Style Selector="TextBlock.heading">
+            <Setter Property="FontSize" Value="21"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="Opacity" Value="0.76"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </Window.Styles>
+    <Grid RowDefinitions="Auto,*,Auto">
+        <Border Background="#133B40" Padding="28,20">
+            <StackPanel Spacing="3">
+                <TextBlock Text="SimpleSync" Foreground="White" FontSize="30" FontWeight="SemiBold"/>
+                <TextBlock Text="Peer-to-peer folder sync" Foreground="#C3E4DF"/>
+            </StackPanel>
+        </Border>
+
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+            <Panel Margin="24" MaxWidth="1100">
+                <StackPanel Spacing="14" IsVisible="{Binding !IsActive}">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="heading" Text="Connect a folder"/>
+                        <TextBlock Classes="hint" Text="Any device with a copy of the mesh can host the next session."/>
+                    </StackPanel>
+                    <Grid ColumnDefinitions="3*,2*" ColumnSpacing="16" IsEnabled="{Binding CanConnect}">
+                        <Border Classes="card">
+                            <TabControl SelectedIndex="0">
+                                <TabItem Header="Host">
+                                    <StackPanel Spacing="10" Margin="0,14,0,0">
+                                        <TextBlock Classes="hint" Text="Host a session so other devices can connect and catch up."/>
+                                        <TextBlock Classes="label" Text="Listen port"/>
+                                        <TextBox Text="{Binding Port, Mode=TwoWay}" Width="110" HorizontalAlignment="Left"
+                                                 AutomationProperties.Name="Listen port"/>
+                                        <TextBlock Classes="hint" Text="Enter a port from 1 to 65535." IsVisible="{Binding InvalidPort}"/>
+                                        <CheckBox IsChecked="{Binding Announce, Mode=TwoWay}" Content="Announce on the local network"/>
+                                        <CheckBox IsChecked="{Binding EnableNat, Mode=TwoWay}">
+                                            <TextBlock Text="Request router port mapping (NAT)" TextWrapping="Wrap"/>
+                                        </CheckBox>
+                                        <Button Classes="accent" Content="Choose folder and host…" Click="HostClicked"
+                                                IsEnabled="{Binding CanHost}" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                </TabItem>
+                                <TabItem Header="Join">
+                                    <StackPanel Spacing="10" Margin="0,14,0,0">
+                                        <TextBlock Classes="label" Text="Nearby hosts"/>
+                                        <ComboBox ItemsSource="{Binding LocalMeshes}" SelectedItem="{Binding SelectedLocal, Mode=TwoWay}"
+                                                  PlaceholderText="Select a local host" HorizontalAlignment="Stretch"
+                                                  AutomationProperties.Name="Nearby hosts">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:MeshChoice">
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Title}"/>
+                                                        <TextBlock Text="{Binding Detail}" Classes="hint" FontSize="12"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                        <TextBlock Classes="hint" Text="{Binding DiscoveryHint}"/>
+                                        <TextBlock Classes="label" Text="Host address"/>
+                                        <TextBox Text="{Binding JoinEndpoint, Mode=TwoWay}" PlaceholderText="192.168.1.20:45830"
+                                                 AutomationProperties.Name="Host address"/>
+                                        <TextBlock Classes="hint" Text="Enter an IP address and port, such as 192.168.1.20:45830."
+                                                   IsVisible="{Binding InvalidEndpoint}"/>
+                                        <Button Classes="accent" Content="Choose folder and join…" Click="JoinClicked"
+                                                IsEnabled="{Binding CanJoin}" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                </TabItem>
+                            </TabControl>
+                        </Border>
+                        <Border Classes="card" Grid.Column="1" VerticalAlignment="Top">
+                            <StackPanel Spacing="12">
+                                <TextBlock Classes="heading" Text="Saved meshes"/>
+                                <TextBlock Classes="hint" IsVisible="{Binding NoSavedMeshes}"
+                                           Text="Folders you host or join will appear here."/>
+                                <ListBox ItemsSource="{Binding SavedMeshes}" SelectedItem="{Binding SelectedSaved, Mode=TwoWay}"
+                                         IsVisible="{Binding !NoSavedMeshes}" MaxHeight="240" AutomationProperties.Name="Saved meshes">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:MeshChoice">
+                                            <StackPanel Spacing="2" Margin="0,2" ToolTip.Tip="{Binding Detail}">
+                                                <TextBlock Classes="label" Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Detail}" FontSize="12" Opacity="0.76" TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <StackPanel IsVisible="{Binding !NoSavedMeshes}" Spacing="8">
+                                    <TextBlock Classes="label" Text="Use the selected folder"/>
+                                    <TextBlock Classes="hint"
+                                               Text="Host here uses the Host tab settings. To join, select or enter a host on the Join tab."/>
+                                    <WrapPanel>
+                                        <Button Content="Host here" Click="HostSavedClicked" IsEnabled="{Binding CanHostSaved}" Margin="0,0,8,4"/>
+                                        <Button Content="Join at address" Click="JoinSavedClicked" IsEnabled="{Binding CanJoinSaved}" Margin="0,0,0,4"/>
+                                    </WrapPanel>
+                                    <Button Content="Reopen last role" Click="ReopenClicked" IsEnabled="{Binding CanReopen}"
+                                            ToolTip.Tip="Use this folder’s previous host settings or its last host address."/>
+                                </StackPanel>
+                                <Button Content="Refresh list" Click="RefreshClicked" IsEnabled="{Binding CanConnect}"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+
+                <StackPanel Spacing="14" IsVisible="{Binding IsActive}">
+                    <TextBlock Classes="heading" Text="Current mesh"/>
+                    <Grid ColumnDefinitions="3*,2*" ColumnSpacing="16">
+                        <Border Classes="card">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="{Binding ActiveRole}" FontSize="12" FontWeight="Bold" Opacity="0.72"/>
+                                <TextBlock Classes="heading" Text="{Binding ActiveName}" TextWrapping="Wrap"/>
+                                <SelectableTextBlock Text="{Binding ActiveFolder}" TextWrapping="Wrap"/>
+                                <TextBlock Classes="label" Text="Host address" Margin="0,8,0,0"/>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                    <TextBox Text="{Binding Endpoint, Mode=OneWay}" IsReadOnly="True" PlaceholderText="Not available"
+                                             AutomationProperties.Name="Host address to share"/>
+                                    <Button Grid.Column="1" Content="Copy" Click="CopyClicked" IsEnabled="{Binding CanCopy}"/>
+                                </Grid>
+                                <TextBlock Classes="label" Text="Last successful sync" Margin="0,8,0,0"/>
+                                <TextBlock Text="{Binding LastSync}"/>
+                                <WrapPanel Margin="0,8,0,0">
+                                    <Button Classes="accent" Content="Sync now" Click="SyncClicked" IsEnabled="{Binding CanSync}" Margin="0,0,8,4"/>
+                                    <Button Content="Stop session" Click="StopClicked" IsEnabled="{Binding CanStop}" Margin="0,0,0,4"
+                                            ToolTip.Tip="Keep the saved mesh and return to the connection options."/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Classes="card" Grid.Column="1" VerticalAlignment="Top">
+                            <StackPanel Spacing="12">
+                                <TextBlock Classes="heading" Text="Connected peers" TextWrapping="Wrap"/>
+                                <TextBlock Classes="hint" Text="Waiting for a peer. Share the host address so another device can join."
+                                           IsVisible="{Binding NoPeers}"/>
+                                <ListBox ItemsSource="{Binding Peers}" MaxHeight="260" IsVisible="{Binding !NoPeers}"
+                                         AutomationProperties.Name="Connected peers"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+            </Panel>
+        </ScrollViewer>
+
+        <Border Grid.Row="2" Padding="24,12" BorderBrush="#66828E96" BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+                <TextBlock Classes="label" Text="Status" VerticalAlignment="Center"/>
+                <SelectableTextBlock Grid.Column="1" Text="{Binding Status}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                <ProgressBar Grid.Column="2" Width="64" VerticalAlignment="Center" IsIndeterminate="True"
+                             IsVisible="{Binding IsWorking}" AutomationProperties.Name="Operation in progress"/>
+            </Grid>
+        </Border>
+    </Grid>
 </Window>
