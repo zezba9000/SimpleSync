@@ -4,7 +4,7 @@ SimpleSync synchronizes a folder across Windows, macOS, and Linux devices. A *me
 
 ## Run
 
-With a .NET SDK that supports `net10.0`:
+Check out [SimpleUpdate](https://github.com/zezba9000/SimpleUpdate) beside this repository, so `../SimpleUpdate/SimpleUpdate/SimpleUpdate.csproj` exists. The app references the updater core and links its Avalonia update button. From the SimpleSync repository root, with a .NET SDK that supports `net10.0`:
 
 ```sh
 dotnet run --project SimpleSync
@@ -51,6 +51,14 @@ Run `.\build.bat` on Windows or `./build.sh` on macOS/Linux. With no argument, e
 - `linux` publishes `linux-x64` and `linux-arm64`.
 
 Pass a family or a single runtime ID to build less: `.\build.bat win-x86` or `./build.sh mac`. Distribute the whole output folder on Windows/Linux, or the `SimpleSync.app` bundle on macOS. Launch `SimpleSync.exe`, `SimpleSync`, or the `.app`, respectively. If copying from Windows strips Unix execute permissions, run `chmod +x SimpleSync` on Linux or `chmod +x SimpleSync.app/Contents/MacOS/SimpleSync` on macOS. The scripts do not sign or notarize releases.
+
+To publish an updatable GitHub release, install Python 3 and sign in to the GitHub CLI (`gh`). From the repository root run `.\publish_to_github.bat 1.2.3` on Windows or `sh ./publish_to_github.sh 1.2.3` on macOS/Linux. For local archives without a GitHub login or upload, append `--package-only`, for example `sh ./publish_to_github.sh 1.2.3 --package-only`. Both forms set the version metadata in your checkout.
+
+## Updating SimpleSync
+
+Extract the release archive for your OS and architecture into its own writable location and keep the files (or macOS bundle) together. A source build or raw publish folder can check for updates, but installing requires the `simpleupdate.files.json` manifest from a release package. SimpleSync quietly checks its GitHub releases on startup. If a newer build is available, **Check for updates** at the top of the window changes to **Update available…**. Click the button at any time for a result, including when you’re offline.
+
+Let any sync finish first: restarting closes this device’s mesh session and interrupts in-progress transfers. Choose **Not now** to stay in the session. Only **Install and restart** starts the download; leave SimpleSync running and the updater will relaunch it. Reopen your saved mesh to host or join again.
 
 ## What survives a host change?
 

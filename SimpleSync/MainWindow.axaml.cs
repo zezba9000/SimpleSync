@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using SimpleSync.ViewModels;
+using SimpleUpdate.Integrations;
 
 namespace SimpleSync;
 
@@ -19,7 +20,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = _model;
-        Title += " v1.0.0";
+        Title += $" v{typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
+        UpdateButton.Attach(this, Updates, "Restarting SimpleSync closes the active mesh session and interrupts any sync in progress. Let the current sync finish before installing.");
     }
 
     protected override async void OnOpened(EventArgs e)

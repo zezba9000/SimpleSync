@@ -2,10 +2,17 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
+    <Version>1.0.0</Version>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/SimpleSync.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../SimpleUpdate/SimpleUpdate/SimpleUpdate.csproj" />
+    <Compile Include="../../SimpleUpdate/integrations/Avalonia/UpdateButton.cs" Link="Updates/UpdateButton.cs" />
+    <None Update="simpleupdate.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="SimpleSync.Tests" />

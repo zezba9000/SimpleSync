@@ -27,10 +27,13 @@
     </Window.Styles>
     <Grid RowDefinitions="Auto,*,Auto">
         <Border Background="#133B40" Padding="28,20">
-            <StackPanel Spacing="3">
-                <TextBlock Text="SimpleSync" Foreground="White" FontSize="30" FontWeight="SemiBold"/>
-                <TextBlock Text="Peer-to-peer folder sync" Foreground="#C3E4DF"/>
-            </StackPanel>
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="3">
+                    <TextBlock Text="SimpleSync" Foreground="White" FontSize="30" FontWeight="SemiBold"/>
+                    <TextBlock Text="Peer-to-peer folder sync" Foreground="#C3E4DF"/>
+                </StackPanel>
+                <Button Grid.Column="1" x:Name="Updates" Content="Check for updates" VerticalAlignment="Center"/>
+            </Grid>
         </Border>
 
         <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
