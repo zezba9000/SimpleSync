@@ -46,13 +46,13 @@ This copies files, not Git transactions: sync one writer at a time for the same 
 
 ## Publish a desktop build
 
-Run `.\publish.bat` on Windows or `./publish.sh` on macOS/Linux (`build.bat` and `build.sh` still work). With no argument, either script publishes all six self-contained Release builds under `artifacts/publish/<runtime-id>/`. The included .NET runtime is trimmed and debug symbol files are omitted. The target machine doesn't need a separate .NET runtime.
+Run `.\publish.bat` on Windows or `./publish.sh` on macOS/Linux (`build.bat` and `build.sh` still work). With no argument, either script publishes all seven self-contained Release builds under `artifacts/publish/<runtime-id>/`. The included .NET runtime is trimmed and debug symbol files are omitted. The target machine doesn't need a separate .NET runtime.
 
-- `win` publishes `win-x64` and `win-x86`.
+- `win` publishes `win-x64`, `win-x86`, and `win-arm64`.
 - `mac` publishes `osx-arm64` (Apple Silicon) and `osx-x64` (Intel).
 - `linux` publishes `linux-x64` and `linux-arm64`.
 
-Pass a family or a single runtime ID to build less: `.\build.bat win-x86` or `./build.sh mac`. Distribute the whole output folder on Windows/Linux, or the `SimpleSync.app` bundle on macOS. Launch `SimpleSync.exe`, `SimpleSync`, or the `.app`, respectively. If copying from Windows strips Unix execute permissions, run `chmod +x SimpleSync` on Linux or `chmod +x SimpleSync.app/Contents/MacOS/SimpleSync` on macOS. The scripts do not sign or notarize releases.
+Pass a family or a single runtime ID to build less: `.\publish.bat win-arm64` or `./build.sh mac`. Distribute the whole output folder on Windows/Linux, or the `SimpleSync.app` bundle on macOS. Launch `SimpleSync.exe`, `SimpleSync`, or the `.app`, respectively. If copying from Windows strips Unix execute permissions, run `chmod +x SimpleSync` on Linux or `chmod +x SimpleSync.app/Contents/MacOS/SimpleSync` on macOS. The scripts do not sign or notarize releases.
 
 To publish an updatable GitHub release, install Python 3 and sign in to the GitHub CLI (`gh`). From the repository root run `.\publish_to_github.bat 1.2.3` on Windows or `sh ./publish_to_github.sh 1.2.3` on macOS/Linux. For local archives without a GitHub login or upload, append `--package-only`, for example `sh ./publish_to_github.sh 1.2.3 --package-only`. Both forms set the version metadata in your checkout.
 

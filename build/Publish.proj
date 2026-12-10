@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Supported Include="win-x64;win-x86" Family="win" />
+    <Supported Include="win-x64;win-x86;win-arm64" Family="win" />
     <Supported Include="osx-arm64;osx-x64" Family="mac" BundlePath="/SimpleSync.app/Contents/MacOS" />
     <Supported Include="linux-x64;linux-arm64" Family="linux" />
   </ItemGroup>
