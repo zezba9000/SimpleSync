@@ -19,7 +19,7 @@ public sealed class GitDirectoryCompatibilityTests
         using (var socket = new TcpClient())
         {
             await socket.ConnectAsync(endpoint, timeout.Token);
-            var link = new PeerLink(socket);
+            using var link = await PeerLink.ConnectAsync(socket, timeout.Token);
             await link.SendAsync(hello, timeout.Token);
             Assert.Equal(Packet.Hello, (await link.ReadAsync(timeout.Token)).Type);
             // A peer that's received its welcome but not yet sent ready counts too.
@@ -35,7 +35,7 @@ public sealed class GitDirectoryCompatibilityTests
         await host.Manager.SetFiltersAsync(includeGitDirectory: true);
         using var retry = new TcpClient();
         await retry.ConnectAsync(endpoint, timeout.Token);
-        var older = new PeerLink(retry);
+        using var older = await PeerLink.ConnectAsync(retry, timeout.Token);
         await older.SendAsync(hello with
         {
             MeshId = host.Manager.Active!.MeshId, Filters = new MeshFilters { Revision = 100 }

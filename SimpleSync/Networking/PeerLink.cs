@@ -1,7 +1,9 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -40,15 +42,30 @@ internal sealed record Packet(string Type)
     public string? Message { get; init; }
 }
 
-internal sealed class PeerLink(TcpClient socket)
+internal sealed class PeerLink : IDisposable
 {
     private const int MaxHeader = 16 * 1024 * 1024;
-    private readonly NetworkStream _stream = socket.GetStream();
+    private readonly TcpClient _socket;
+    private readonly SslStream _stream;
     private readonly SemaphoreSlim _writer = new(1, 1);
     private readonly CancellationTokenSource _closed = new();
     private Pending? _pending;
+    private int _closing;
     public CancellationToken Closed => _closed.Token;
-    public string Address { get; } = socket.Client.RemoteEndPoint?.ToString() ?? "peer";
+    public string Address { get; }
+
+    private PeerLink(TcpClient socket, SslStream stream)
+    {
+        _socket = socket;
+        _stream = stream;
+        Address = socket.Client.RemoteEndPoint?.ToString() ?? "peer";
+    }
+
+    public static async Task<PeerLink> ConnectAsync(TcpClient socket, CancellationToken ct) =>
+        new(socket, await MeshTls.OpenAsync(socket, null, ct).ConfigureAwait(false));
+
+    public static async Task<PeerLink> AcceptAsync(TcpClient socket, X509Certificate2 certificate, CancellationToken ct) =>
+        new(socket, await MeshTls.OpenAsync(socket, certificate, ct).ConfigureAwait(false));
 
     private sealed record Pending(Func<Packet, Stream, CancellationToken, Task>? Download)
     {
@@ -136,9 +153,13 @@ internal sealed class PeerLink(TcpClient socket)
         finally { Close(); }
     }
 
+    public void Dispose() => Close();
+
     public void Close()
     {
+        if (Interlocked.Exchange(ref _closing, 1) != 0) return;
         _closed.Cancel();
-        socket.Dispose();
+        _socket.Dispose();
+        _stream.Dispose();
     }
 }

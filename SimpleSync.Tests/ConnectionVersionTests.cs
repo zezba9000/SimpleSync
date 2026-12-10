@@ -32,7 +32,7 @@ public sealed class ConnectionVersionTests
         using var timeout = new CancellationTokenSource(LoopbackNode.Timeout);
         using var socket = new TcpClient();
         await socket.ConnectAsync(IPEndPoint.Parse(address), timeout.Token);
-        var link = new PeerLink(socket);
+        using var link = await PeerLink.ConnectAsync(socket, timeout.Token);
         await link.SendAsync(new Packet(greeting)
         {
             AppVersion = reportDifferentVersion ? OtherPatch : null, Name = "Returning replica",
@@ -59,7 +59,7 @@ public sealed class ConnectionVersionTests
     [Theory]
     [InlineData("different")]
     [InlineData("missing")]
-    [InlineData("legacy-close")]
+    [InlineData("close-before-welcome")]
     public async Task ClientChecksWelcomeBeforeSendingReadyOrChangingSavedMesh(string response)
     {
         using var temp = new TestDirectory();
@@ -72,17 +72,16 @@ public sealed class ConnectionVersionTests
 
         using var timeout = new CancellationTokenSource(LoopbackNode.Timeout);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var certificate = MeshTls.CreateHostCertificate();
         listener.Start();
         var join = client.JoinAsync(listener.LocalEndpoint.ToString()!);
         using var socket = await listener.AcceptTcpClientAsync(timeout.Token);
-        var link = new PeerLink(socket);
+        using var link = await PeerLink.AcceptAsync(socket, certificate, timeout.Token);
         var hello = await link.ReadAsync(timeout.Token);
         Assert.Equal(Packet.Hello, hello.Type);
         Assert.Equal(AppVersion.Current, hello.AppVersion);
-        if (response == "legacy-close")
+        if (response == "close-before-welcome")
         {
-            // Legacy hosts reject an unknown protocol before reading the offered mesh settings.
-            Assert.DoesNotContain(hello.Type, new[] { "SimpleSync/1", "SimpleSync/2" });
             link.Close();
             var error = await Assert.ThrowsAsync<IOException>(() => join);
             Assert.Contains(AppVersion.Current, error.GetBaseException().Message);

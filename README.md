@@ -72,4 +72,6 @@ Files are staged before publication. A failed transfer can be retried with a ful
 
 ## Network scope
 
-Use the TCP protocol on a trusted network or through a private VPN. It does not authenticate peers or encrypt file contents. Optional NAT port mapping uses the bundled `NATUtils` and is off by default; enabling it can expose the folder to anyone able to reach the mapped port. Hosting still works on the LAN if router mapping is unavailable.
+All mesh TCP traffic uses TLS 1.2 or 1.3 with AES-GCM. This includes the version handshake, file names and contents, settings, and checkpoints. Encryption is automatic; connections that cannot negotiate AES-GCM are rejected without a plaintext fallback. Older plaintext builds must be updated on both devices. LAN discovery still broadcasts the friendly mesh name and TCP port in cleartext. Files on disk are unchanged.
+
+The host generates a temporary, self-signed certificate for its session. This protects against passive network snooping, but does not verify who the other device is or restrict who can join. Use a trusted network or private VPN to prevent impersonation and unwanted joins. Optional NAT port mapping is off by default; enabling it can expose the folder to anyone able to reach the mapped port.

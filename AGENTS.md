@@ -67,7 +67,9 @@ A logical mesh has a stable mesh ID; its replica on each machine is tied to a lo
 
 ## Networking Details
 
-Host and client must verify the exact SimpleSync application release (major.minor.patch) in the TCP handshake, before negotiating filters, saving a folder association, or admitting the peer. Reject missing or different versions, regardless of features or how the endpoint was discovered. Legacy hosts must reject the new greeting before they can adopt any offered settings.
+Establish TLS 1.2/1.3 with an AES-GCM cipher suite before sending any TCP mesh packets, including the greeting. Use the same encrypted stream for headers and file bodies. Fail closed, without plaintext fallback. The host generates a temporary session certificate; this provides transport encryption, not device identity or access control. UDP LAN announcements remain public.
+
+Host and client must verify the exact SimpleSync application release (major.minor.patch) inside the encrypted handshake, before negotiating filters, saving a folder association, or admitting the peer. Reject missing or different versions, regardless of features or how the endpoint was discovered.
 
 ### Local Discovery
 - Periodic IPv4 UDP broadcast containing a version, TCP listen port and friendly name. Use the sender address to construct the endpoint; check the mesh ID during the TCP handshake.
@@ -153,7 +155,7 @@ Recommended high-level views:
 
 - Conflict policy is currently pure timestamp-based. Consider later adding manual conflict resolution UI if needed.
 - Large file transfers should be chunked with progress reporting.
-- Authentication / encryption of the TCP channel is not specified in the initial design — flag if adding remote internet peers is a priority.
+- Peer authentication and mesh access control are separate from transport encryption; use a trusted network or VPN until pairing or another identity mechanism is implemented.
 
 ## Agent Guidance
 

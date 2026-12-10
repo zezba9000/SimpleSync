@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using SimpleSync.Core;
@@ -27,6 +29,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
     private readonly object _gate = new();
     private readonly HashSet<Task> _workers = [];
     private TcpListener? _listener;
+    private X509Certificate2? _hostCertificate;
     private Task? _accept;
     public event Action? Changed;
     public event Action<string>? Failed;
@@ -40,6 +43,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
 
     public void Bind(int port)
     {
+        _hostCertificate = MeshTls.CreateHostCertificate();
         _listener = TcpListener.Create(port);
         _listener.Start();
     }
@@ -59,20 +63,22 @@ internal sealed class ConnectionManager : IAsyncDisposable
                 {
                     if (_workers.Count >= 64) { socket.Dispose(); continue; }
                 }
-                Track(WelcomeAsync(new PeerLink(socket), welcome, handle));
+                Track(WelcomeAsync(socket, welcome, handle));
             }
         }
         catch (Exception) when (_stop.IsCancellationRequested) { }
         catch (Exception ex) { Failed?.Invoke($"Listener stopped: {ex.Message}"); }
     }
 
-    private async Task WelcomeAsync(PeerLink link, Packet welcome, Func<Peer, Packet, Stream, CancellationToken, Task> handle)
+    private async Task WelcomeAsync(TcpClient socket, Packet welcome, Func<Peer, Packet, Stream, CancellationToken, Task> handle)
     {
+        PeerLink? link = null;
         Peer? peer = null;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            link = await PeerLink.AcceptAsync(socket, _hostCertificate!, timeout.Token).ConfigureAwait(false);
             Packet hello = await link.ReadAsync(timeout.Token, 4096).ConfigureAwait(false);
             try { ValidateHello(hello, fromHost: false); }
             catch (InvalidDataException ex)
@@ -112,12 +118,12 @@ internal sealed class ConnectionManager : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Trace.TraceInformation("mesh.handshake.end peer={0} reason={1}", link.Address, ex.Message);
+            Trace.TraceInformation("mesh.handshake.end peer={0} reason={1}", link?.Address ?? "unconnected", ex.Message);
         }
         finally
         {
             if (peer != null) lock (_gate) _joining.Remove(peer);
-            link.Close();
+            if (link != null) link.Close(); else socket.Dispose();
         }
     }
 
@@ -126,16 +132,22 @@ internal sealed class ConnectionManager : IAsyncDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var socket = new TcpClient(endpoint.AddressFamily) { NoDelay = true };
+        PeerLink? link = null;
         try
         {
             await socket.ConnectAsync(endpoint.Address, endpoint.Port, timeout.Token).ConfigureAwait(false);
-            var link = new PeerLink(socket);
+            try { link = await PeerLink.ConnectAsync(socket, timeout.Token).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is AuthenticationException or IOException)
+            {
+                Trace.TraceInformation("mesh.tls.failed peer={0} reason={1}", endpoint, ex.Message);
+                throw new IOException("Cannot establish an AES-GCM encrypted connection. " +
+                    $"Make sure both devices run an encryption-capable build of SimpleSync {AppVersion.Current}.");
+            }
             await link.SendAsync(hello, timeout.Token).ConfigureAwait(false);
             Packet reply;
             try { reply = await link.ReadAsync(timeout.Token, 4096).ConfigureAwait(false); }
             catch (EndOfStreamException)
             {
-                // Pre-version-check hosts close on an unknown greeting without giving their release.
                 throw new IOException("The host closed the handshake without reporting its version. " +
                     $"Make sure both devices run SimpleSync {AppVersion.Current}.");
             }
@@ -152,7 +164,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
                 throw new InvalidOperationException("The host must be updated to support this folder’s ignore settings.");
             return (reply, Peer.FromHello(reply, link));
         }
-        catch { socket.Dispose(); throw; }
+        catch { if (link != null) link.Close(); else socket.Dispose(); throw; }
     }
 
     private static void ValidateHello(Packet packet, bool fromHost)
@@ -226,6 +238,7 @@ internal sealed class ConnectionManager : IAsyncDisposable
         Task[] workers;
         lock (_gate) workers = [.. _workers];
         await Task.WhenAll(workers).ConfigureAwait(false);
+        _hostCertificate?.Dispose();
         _stop.Dispose();
     }
 }
