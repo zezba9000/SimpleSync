@@ -74,7 +74,13 @@ internal sealed class ConnectionManager : IAsyncDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             Packet hello = await link.ReadAsync(timeout.Token, 4096).ConfigureAwait(false);
-            ValidateHello(hello);
+            try { ValidateHello(hello, fromHost: false); }
+            catch (InvalidDataException ex)
+            {
+                Trace.TraceInformation("mesh.handshake.rejected peer={0} reason={1}", link.Address, ex.Message);
+                await link.SendAsync(new Packet("error") { Message = ex.Message }, timeout.Token).ConfigureAwait(false);
+                return;
+            }
             if (hello.MeshId != Guid.Empty && hello.MeshId != welcome.MeshId)
             {
                 await link.SendAsync(new Packet("error") { Message = "This endpoint hosts a different mesh than the saved folder." },
@@ -127,12 +133,14 @@ internal sealed class ConnectionManager : IAsyncDisposable
             await link.SendAsync(hello, timeout.Token).ConfigureAwait(false);
             Packet reply;
             try { reply = await link.ReadAsync(timeout.Token, 4096).ConfigureAwait(false); }
-            catch (IOException) when (hello.Type == Packet.GitDirectoryHello)
+            catch (EndOfStreamException)
             {
-                throw new IOException("Host closed the handshake. " + Packet.GitDirectoryVersionError);
+                // Pre-version-check hosts close on an unknown greeting without giving their release.
+                throw new IOException("The host closed the handshake without reporting its version. " +
+                    $"Make sure both devices run SimpleSync {AppVersion.Current}.");
             }
             if (reply.Type == "error") throw new InvalidDataException(reply.Message ?? "Host rejected the connection.");
-            ValidateHello(reply);
+            ValidateHello(reply, fromHost: true);
             if (reply.MeshId == Guid.Empty || hello.MeshId != Guid.Empty && hello.MeshId != reply.MeshId)
                 throw new InvalidDataException("Host mesh ID does not match the saved mesh.");
             if (hello.Filters is { IncludeGitDirectory: true } && !reply.SupportsGitDirectory)
@@ -147,13 +155,29 @@ internal sealed class ConnectionManager : IAsyncDisposable
         catch { socket.Dispose(); throw; }
     }
 
-    private static void ValidateHello(Packet packet)
+    private static void ValidateHello(Packet packet, bool fromHost)
     {
-        if (packet.Type is not (Packet.Hello or Packet.GitDirectoryHello) || packet.ReplicaId == Guid.Empty || string.IsNullOrWhiteSpace(packet.Name)
+        if (packet.Type is "SimpleSync/1" or "SimpleSync/2")
+            throw new InvalidDataException($"The {(fromHost ? "host" : "client")} uses an older handshake without version checks. " +
+                $"Both devices must run SimpleSync {AppVersion.Current}.");
+        if (packet.Type != Packet.Hello)
+            throw new InvalidDataException("Invalid SimpleSync handshake.");
+        if (!string.Equals(packet.AppVersion, AppVersion.Current, StringComparison.Ordinal))
+        {
+            string remote = packet.AppVersion switch
+            {
+                null or "" => "not reported",
+                { Length: <= 32 } v when v.All(c => char.IsAsciiDigit(c) || c == '.') => v,
+                _ => "invalid"
+            };
+            string host = fromHost ? remote : AppVersion.Current, client = fromHost ? AppVersion.Current : remote;
+            throw new InvalidDataException($"SimpleSync version mismatch (host: {host}, client: {client}). Install the same version on both devices.");
+        }
+        if (packet.ReplicaId == Guid.Empty || string.IsNullOrWhiteSpace(packet.Name)
             || packet.Name.Length > 255 || packet.Name.Any(char.IsControl))
             throw new InvalidDataException("Invalid SimpleSync handshake.");
         if (packet.SupportsGitDirectory && packet.Filters == null ||
-            !packet.SupportsGitDirectory && (packet.Type == Packet.GitDirectoryHello || packet.Filters is { IncludeGitDirectory: true }))
+            !packet.SupportsGitDirectory && packet.Filters is { IncludeGitDirectory: true })
             throw new InvalidDataException(Packet.GitDirectoryVersionError);
     }
 

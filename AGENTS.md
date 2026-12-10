@@ -67,6 +67,8 @@ A logical mesh has a stable mesh ID; its replica on each machine is tied to a lo
 
 ## Networking Details
 
+Host and client must verify the exact SimpleSync application release (major.minor.patch) in the TCP handshake, before negotiating filters, saving a folder association, or admitting the peer. Reject missing or different versions, regardless of features or how the endpoint was discovered. Legacy hosts must reject the new greeting before they can adopt any offered settings.
+
 ### Local Discovery
 - Periodic IPv4 UDP broadcast containing a version, TCP listen port and friendly name. Use the sender address to construct the endpoint; check the mesh ID during the TCP handshake.
 - Peers that receive the announcement can optionally auto-connect or present the mesh for joining.

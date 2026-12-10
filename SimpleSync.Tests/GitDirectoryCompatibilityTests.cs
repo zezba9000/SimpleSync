@@ -9,12 +9,12 @@ namespace SimpleSync.Tests;
 public sealed class GitDirectoryCompatibilityTests
 {
     [Fact]
-    public async Task EarlierFilterCapablePeerCanJoinOnlyWithGitOptInOff()
+    public async Task SameVersionPeerWithoutGitCapabilityCanJoinOnlyWithGitOptInOff()
     {
         using var temp = new TestDirectory();
         await using var host = new LoopbackNode(temp, "host");
         var endpoint = IPEndPoint.Parse(await host.HostAsync());
-        var hello = new Packet(Packet.Hello) { Name = "Earlier version", ReplicaId = Guid.NewGuid(), Filters = new() };
+        var hello = new Packet(Packet.Hello) { AppVersion = AppVersion.Current, Name = "Limited peer", ReplicaId = Guid.NewGuid(), Filters = new() };
         using var timeout = new CancellationTokenSource(LoopbackNode.Timeout);
         using (var socket = new TcpClient())
         {

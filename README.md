@@ -16,6 +16,8 @@ dotnet test SimpleSync.slnx
 3. Choose **Sync now** on any connected device. The coordinator compares all participating folders and streams only changed files.
 4. To change hosts, stop the session and choose **Host here** on a saved replica. Other devices can select their saved folder and join its new address. The original host can be offline, or rejoin as a client later.
 
+Every device must run the same SimpleSync release (major, minor, and patch, as shown in the window title). Both sides check at connection time, whether you use LAN discovery or enter an address. Devices running a different release or an older build without version checks cannot join. Use **Check for updates** to bring devices to the same release, then reconnect.
+
 To remove a mesh from this device, stop the session, select it under **Saved meshes**, then choose **Delete mesh…** and confirm. This removes its local settings and sync history, not the folder, its files, or the mesh on other devices.
 
 ### Auto-sync
@@ -34,7 +36,7 @@ The current mesh has three shared settings:
 
 Each device evaluates its own folder. If any participant ignores a path, that round leaves every copy untouched: it is not uploaded, overwritten, or deleted. Removing the exclusion makes it eligible for sync again.
 
-Changing a checkbox saves the setting on connected replicas, including when Auto-sync is off. Late joiners receive the saved settings, and a replica that becomes the next host keeps them. With Auto-sync on, changes prompt a new round; otherwise use **Sync now**. Every participant needs a version that supports the enabled filters.
+Changing a checkbox saves the setting on connected replicas, including when Auto-sync is off. Late joiners receive the saved settings, and a replica that becomes the next host keeps them. With Auto-sync on, changes prompt a new round; otherwise use **Sync now**.
 
 #### What goes inside `.git`?
 

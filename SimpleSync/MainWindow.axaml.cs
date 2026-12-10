@@ -20,7 +20,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = _model;
-        Title += $" v{typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
+        Title += $" v{AppVersion.Current}";
         UpdateButton.Attach(this, Updates, "Restarting SimpleSync closes the active mesh session and interrupts any sync in progress. Let the current sync finish before installing.");
     }
 

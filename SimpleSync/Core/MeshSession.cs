@@ -45,10 +45,9 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         saved(value);
     }
 
-    private Packet Hello(string name, bool offer = false) => new(offer && Settings.Filters.IncludeGitDirectory
-        ? Packet.GitDirectoryHello : Packet.Hello)
+    private Packet Hello(string name) => new(Packet.Hello)
     {
-        MeshId = Settings.MeshId, ReplicaId = Settings.ReplicaId, Name = name, SupportsAutoSync = true,
+        AppVersion = AppVersion.Current, MeshId = Settings.MeshId, ReplicaId = Settings.ReplicaId, Name = name, SupportsAutoSync = true,
         SupportsGitDirectory = true, Filters = Settings.Filters
     };
 
@@ -63,7 +62,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         };
         if (remote != null)
         {
-            (Packet welcome, Peer host) = await _connections.DialAsync(remote, Hello(Environment.MachineName, offer: true)).ConfigureAwait(false);
+            (Packet welcome, Peer host) = await _connections.DialAsync(remote, Hello(Environment.MachineName)).ConfigureAwait(false);
             _host = host;
             Endpoint = remote.ToString();
             await SaveAsync(Settings with

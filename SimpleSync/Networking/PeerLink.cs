@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using SimpleSync.Core;
@@ -14,16 +15,16 @@ namespace SimpleSync.Networking;
 // so a client can request a sync while serving the host's inventory/file requests.
 internal sealed record Packet(string Type)
 {
-    public const string Hello = "SimpleSync/1";
-    // Older coordinators adopt an offered revision *before* replying. An enabled
-    // offer must use a greeting they reject, or they'd save its revision with
-    // the (unknown to them) Git setting silently stripped.
-    public const string GitDirectoryHello = "SimpleSync/2";
+    // Older hosts must reject the greeting before adopting any offered settings.
+    // This wire marker is distinct from the app release, checked on every connection.
+    public const string Hello = "SimpleSync/3";
     public const string GitDirectoryVersionError = "Update all connected devices to sync Git repository data (.git).";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AppVersion { get; init; }
     public string? Name { get; init; }
     public Guid MeshId { get; init; }
     public Guid ReplicaId { get; init; }
-    // Optional capabilities keep manual sync interoperable with earlier v1 peers.
+    // Feature capabilities are checked independently after the release matches.
     public bool SupportsAutoSync { get; init; }
     // Non-null in a hello from versions that can negotiate and enforce filtered inventories.
     public MeshFilters? Filters { get; init; }
