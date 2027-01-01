@@ -11,6 +11,7 @@ namespace SimpleSync.Core;
 public sealed class MeshManager : IAsyncDisposable
 {
     private readonly MeshStore _store;
+    private readonly int _httpPort;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private volatile MeshSession? _session;
     private volatile MeshSettings[] _meshes = [];
@@ -18,10 +19,16 @@ public sealed class MeshManager : IAsyncDisposable
     public event Action? Changed;
 
     public MeshManager() : this(MeshStore.DefaultDirectory) { }
-    public MeshManager(string settingsDirectory) => _store = new MeshStore(settingsDirectory);
+    public MeshManager(string settingsDirectory) : this(settingsDirectory, 45832) { }
+    internal MeshManager(string settingsDirectory, int httpPort)
+    {
+        _store = new MeshStore(settingsDirectory);
+        _httpPort = httpPort;
+    }
     public IReadOnlyList<MeshSettings> Meshes => _meshes;
     public MeshSettings? Active => _session?.Settings;
     public string? Endpoint => _session?.Endpoint;
+    internal string? LocalHttpEndpoint => _session?.LocalHttpEndpoint;
     public IReadOnlyList<string> Peers => _session?.Peers ?? [];
     public bool IsBusy => _session?.IsBusy ?? false;
     public bool AutoSyncEnabled => _session?.AutoSyncEnabled ?? false;
@@ -107,7 +114,7 @@ public sealed class MeshManager : IAsyncDisposable
                     BaselineFiles = previous?.BaselineFiles,
                     UntrackedAt = previous?.UntrackedAt
                 };
-                session = new MeshSession(settings, _store, lease, Remember, Notify);
+                session = new MeshSession(settings, _store, lease, Remember, Notify, _httpPort);
                 await session.StartAsync(remote).ConfigureAwait(false);
                 _session = session;
                 Notify();

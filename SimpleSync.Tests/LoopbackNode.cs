@@ -6,11 +6,11 @@ using Xunit.Sdk;
 
 namespace SimpleSync.Tests;
 
-internal sealed class LoopbackNode(TestDirectory directories, string name) : IAsyncDisposable
+internal sealed class LoopbackNode(TestDirectory directories, string name, int httpPort = 0) : IAsyncDisposable
 {
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
     public string Folder { get; } = directories.Folder(name);
-    public MeshManager Manager { get; } = new(directories.Folder(name + "-settings"));
+    public MeshManager Manager { get; } = new(directories.Folder(name + "-settings"), httpPort);
 
     public async Task<string> HostAsync()
     {

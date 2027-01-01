@@ -20,6 +20,18 @@ Every device must run the same SimpleSync release (major, minor, and patch, as s
 
 To remove a mesh from this device, stop the session, select it under **Saved meshes**, then choose **Delete mesh…** and confirm. This removes its local settings and sync history, not the folder, its files, or the mesh on other devices.
 
+### Trigger sync from a local script
+
+While at least one peer is connected, a host or client accepts an empty `POST /sync` on IPv4 loopback. The command runs the same full mesh sync as **Sync now** and waits for it to finish.
+
+```sh
+curl --fail --show-error --silent --request POST http://127.0.0.1:45832/sync
+```
+
+A successful sync returns `204 No Content`. A busy session returns `409 Conflict`, and a failed round returns `500 Internal Server Error`. The listener closes when the last peer disconnects or the session stops. If port `45832` is in use, SimpleSync reports the problem and the mesh continues working.
+
+Any local process can request a sync without credentials. The listener is never advertised or mapped through NAT. Requests with an `Origin` header or a host name other than `localhost` or `127.0.0.1` are rejected.
+
 ### Auto-sync
 
 Check **Auto-sync** in the current mesh to enable it for the whole session. Any connected device can switch it on or off; a device joining an existing session inherits its setting. Starting a new host session always starts with Auto-sync off, even for a saved mesh.

@@ -10,10 +10,12 @@ using SimpleSync.Networking;
 
 namespace SimpleSync.Core;
 
-internal sealed partial class MeshSession(MeshSettings settings, MeshStore store, FileStream folderLock, Action<MeshSettings> saved, Action changed)
+internal sealed partial class MeshSession(MeshSettings settings, MeshStore store, FileStream folderLock, Action<MeshSettings> saved,
+    Action changed, int httpPort)
     : IAsyncDisposable
 {
     private readonly ConnectionManager _connections = new();
+    private LocalSyncServer? _http;
     private readonly MeshFiles _files = new(settings.Folder);
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _round = new(1, 1);
@@ -28,6 +30,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
 
     public MeshSettings Settings => _settings;
     public string? Endpoint { get; private set; }
+    internal string? LocalHttpEndpoint => _http?.Endpoint;
     public IReadOnlyList<string> Peers => _connections.Peers.Select(p => p.Label).ToArray();
     public bool IsBusy => _busy;
     public string Status => _status;
@@ -72,6 +75,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
             _connections.StartClient(host, HandleHostAsync);
             await host.Link.SendAsync(new Packet("ready"), _stop.Token).ConfigureAwait(false);
             Report($"Connected to {welcome.Name}.");
+            await EnableLocalCommandsAsync().ConfigureAwait(false);
             return;
         }
 
@@ -95,8 +99,17 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
         Report(status);
         _connections.ClientJoinedAsync = ClientJoinedAsync;
         _connections.NegotiateFiltersAsync = NegotiateFiltersAsync;
+        await EnableLocalCommandsAsync().ConfigureAwait(false);
         _connections.StartAccepting(Hello(Settings.Name), HandleClientAsync);
         if (Settings.Discovery) _announcements = AnnounceAsync(port);
+    }
+
+    private Task EnableLocalCommandsAsync()
+    {
+        _http = new LocalSyncServer(httpPort, () => !_stop.IsCancellationRequested && _connections.Peers.Length != 0,
+            () => IsBusy, SyncAsync, Report);
+        _connections.Changed += () => { _ = _http.RefreshAsync(); };
+        return _http.RefreshAsync();
     }
 
     private async Task AnnounceAsync(int port)
@@ -379,6 +392,7 @@ internal sealed partial class MeshSession(MeshSettings settings, MeshStore store
     {
         _stop.Cancel();
         _host?.Link.Close();
+        if (_http != null) await _http.RefreshAsync().ConfigureAwait(false);
         try
         {
             try { await _connections.DisposeAsync().ConfigureAwait(false); }

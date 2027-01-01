@@ -60,6 +60,7 @@ A logical mesh has a stable mesh ID; its replica on each machine is tied to a lo
 | `MeshManager`          | Create, load, save, and activate meshes. Associates folder paths with host endpoints. |
 | `DiscoveryService`     | UDP broadcast on local network for automatic host discovery. |
 | `ConnectionManager`    | Host TCP listener + client outbound connections. Handles NAT-mapped ports. |
+| `LocalSyncServer`      | Session-local HTTP command service using Kestrel. Bind only to `127.0.0.1:45832` while the host or client has at least one connected peer. An empty `POST /sync` awaits the existing manual sync path. Never announce or NAT-map this listener. |
 | `SyncEngine` / `MeshSession` | Plan from all replica inventories and checkpoints; coordinate transfers, verification, and checkpoint persistence on every participant. |
 | `AutoSyncWatcher` | While Auto-sync is on, watch the local mesh recursively using OS file notifications. Coalesce bursts into hints for the coordinator, which runs the same serialized full sync as the manual button. No idle polling. |
 | `NATUtils`             | Provided library for opening router ports (UPnP or equivalent). |
